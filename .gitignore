@@ -1,0 +1,23 @@
+# data (not ours to redistribute, and large)
+data/*
+!data/README.md
+*.zip
+*.obj
+*.nii.gz
+*.npz
+
+# outputs
+results/
+cache/
+*.csv
+*.png
+!docs/*.png
+
+# python / editors
+__pycache__/
+.venv/
+*.pyc
+.vscode/
+.idea/
+.DS_Store
+.~lock*
