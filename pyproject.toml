@@ -7,15 +7,30 @@ dependencies = [
     "numpy",
     "scipy",
     "matplotlib",
-    "open3d",
+    "nibabel",
     "trimesh",
     "shapely",
     "scikit-image",
 ]
 
+[project.optional-dependencies]
+notebook = [
+    "ipykernel",
+    "jupyterlab",
+]
+test = [
+    "pytest",
+]
+visualization = [
+    "open3d",
+]
+
+[project.scripts]
+pengwin-fracture = "pengwin_reduction.synthetic_fracture:main"
+
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = []
+[tool.setuptools.packages.find]
+where = ["src"]
