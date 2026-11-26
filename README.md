@@ -25,6 +25,8 @@ Download the PENGWIN 2026 Task 3 data into `data/` (see [`data/README.md`](data/
 | `python -m pengwin_reduction.puzzle2d <level>` | Generates 2D puzzles at two levels: `simple` (convex polygons, straight cuts) and `jagged` (convex polygons, rough fracture cuts shaped like PENGWIN's simulated fracture surfaces; the proposal's dataset with `--n 50 --fragments 3 4`). `--faces` also saves the faces to align | `python -m pengwin_reduction.puzzle2d jagged --n 50 --fragments 3 4 --faces` |
 | `tools/2d_synthetic_puzzles/view_2d_puzzle.py` | Shows one 2D puzzle, fractured and reduced | `python tools/2d_synthetic_puzzles/view_2d_puzzle.py data/2D_puzzles_<id>/puzzle_000` |
 | `tools/2d_synthetic_puzzles/order_check_2d.py` | 2D version of `order_matters.py`: counts collision-free reduction orders per puzzle | `python tools/2d_synthetic_puzzles/order_check_2d.py data/2D_puzzles_<id>` |
+| `tools/benchmarks/icp_benchmark.py` | Puts fragments back with ICP from their ground-truth fracture faces and scores them against the 5 mm / 5° target (one face pair, all neighbours at once, optional multi-start) | `python tools/benchmarks/icp_benchmark.py results/synthetic_batch --n 30` |
+| `tools/benchmarks/search_benchmark.py` | Finds a collision-free reduction order with uniform-cost search and compares it with brute force, largest first, smallest first, greedy and random | `python tools/benchmarks/search_benchmark.py results/synthetic_batch --n 30` |
 
 ## 2D puzzles
 
@@ -51,6 +53,21 @@ shows every generation step, and
 [`notebooks/04_icp_on_2d_puzzles.ipynb`](notebooks/04_icp_on_2d_puzzles.ipynb)
 runs the basic 2D ICP in `src/icp_2d.py` on the ground-truth faces and rebuilds
 whole puzzles from them.
+
+## ICP and order search
+
+`src/pengwin_reduction/icp.py` is one ICP for 2D and 3D: `(N, d)` points,
+`(d + 1) x (d + 1)` transforms, nearest neighbours via `scipy.spatial.cKDTree`,
+the worst 20% of matches ignored, and optional multi-start candidates (12 start
+rotations in 2D, 24 in 3D). `src/pengwin_reduction/search.py` finds the cheapest
+collision-free reduction order with uniform-cost search over the set of
+already reduced fragments, given a collision table; it also holds the
+baselines (fixed orders, greedy, brute force).
+
+Both benchmarks take a 2D puzzle run (made with `--faces`) or any folder of 3D
+cases: the output of the 3D generator or the clinical `mesh` folder, which use
+the same layout. 3D fracture faces are derived from the true poses (vertices
+within 2 mm of another fragment when reduced), since the meshes carry no labels.
 
 ## Synthetic fracture: one case
 
