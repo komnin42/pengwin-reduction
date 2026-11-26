@@ -22,6 +22,35 @@ Download the PENGWIN 2026 Task 3 data into `data/` (see [`data/README.md`](data/
 | `tools/clinic_dataset_analysis/order_matters.py` | Moves every fragment along a straight path to its ground-truth position, tries every order and counts collisions (both directions). Shows whether the order matters and where "largest first" gets stuck | `python tools/clinic_dataset_analysis/order_matters.py data/PENGWIN26_task3_clinical_fractures_train/mesh --n 170` |
 | `tools/clinic_dataset_analysis/gt_fit_check.py` | Gaps and overlaps between touching fragments in the ground-truth reduction (the basis for the 2 mm collision allowance) | `python tools/clinic_dataset_analysis/gt_fit_check.py data/PENGWIN26_task3_clinical_fractures_train/mesh --n 20` |
 | `tools/3d_synthetic_data/generate_synthetic_fracture.py` | Splits one NIfTI mask, or every template below a directory, into 3–5 connected fragments and exports exact ground truth | `python tools/3d_synthetic_data/generate_synthetic_fracture.py <file-or-directory> --seed 42` |
+| `python -m pengwin_reduction.puzzle2d <level>` | Generates 2D puzzles at two levels: `simple` (convex polygons, straight cuts) and `jagged` (convex polygons, rough fracture cuts shaped like PENGWIN's simulated fracture surfaces; the proposal's dataset with `--n 50 --fragments 3 4`). `--faces` also saves the faces to align | `python -m pengwin_reduction.puzzle2d jagged --n 50 --fragments 3 4 --faces` |
+| `tools/2d_synthetic_puzzles/view_2d_puzzle.py` | Shows one 2D puzzle, fractured and reduced | `python tools/2d_synthetic_puzzles/view_2d_puzzle.py data/2D_puzzles_<id>/puzzle_000` |
+| `tools/2d_synthetic_puzzles/order_check_2d.py` | 2D version of `order_matters.py`: counts collision-free reduction orders per puzzle | `python tools/2d_synthetic_puzzles/order_check_2d.py data/2D_puzzles_<id>` |
+
+## 2D puzzles
+
+Run `python -m pengwin_reduction.puzzle2d simple|jagged` (`--help` for the
+options; needs the package installed, see Setup). The entry point is
+`src/pengwin_reduction/puzzle2d/__main__.py`; the helpers it uses are in
+`puzzle2d/utils/`. Each run goes to `data/2D_puzzles_<level>_yy_mm_dd_hh_mm_ss/` (`--output` to
+change); `run.json` stores the level, settings and the seed of every puzzle.
+Without `--seed` a random seed is drawn and saved.
+
+Each puzzle directory holds `fragments.npz` (fragment id → `(N, 2)` outline in
+the fractured pose, in mm) and `plan_pl_gt.json` (fragment id → `3x3`
+fractured-to-intact transform), the 2D counterpart of the `(N, 3)` vertices and
+`4x4` matrices of the 3D cases. With `--faces`, `faces.npz` adds the
+ground-truth faces to align: key `"k_to_j"` → `(M, 2)` points of fragment `k`
+that touch fragment `j` when reduced. Aligning `"k_to_j"` with `"j_to_k"` puts
+the two fragments together. Load a puzzle with
+`fragments, plan, faces = pengwin_reduction.puzzle2d.utils.io.load_puzzle(path)`;
+`faces` is empty if the puzzle was generated without `--faces`.
+
+Two notebooks walk through it:
+[`notebooks/03_2d_puzzle_generation.ipynb`](notebooks/03_2d_puzzle_generation.ipynb)
+shows every generation step, and
+[`notebooks/04_icp_on_2d_puzzles.ipynb`](notebooks/04_icp_on_2d_puzzles.ipynb)
+runs the basic 2D ICP in `src/icp_2d.py` on the ground-truth faces and rebuilds
+whole puzzles from them.
 
 ## Synthetic fracture: one case
 
