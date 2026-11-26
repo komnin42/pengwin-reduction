@@ -15,6 +15,8 @@ cache/
 
 # python / editors
 __pycache__/
+*.egg-info/
+.pytest_cache/
 .venv/
 *.pyc
 .vscode/

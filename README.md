@@ -17,11 +17,11 @@ Download the PENGWIN 2026 Task 3 data into `data/` (see [`data/README.md`](data/
 
 | Script | What it does | Run |
 |---|---|---|
-| `tools/view_pengwin.py` | Shows one case before and after applying the ground-truth plan (PNG, or interactive with `--open3d`) | `python tools/view_pengwin.py <case>/peripelvic-fracture-fragments.obj <case>/plan_pl_gt.json --open3d` |
-| `tools/pengwin_dataset_stats.py` | Per case and fragment: how many fragments move, and by how much (rotation, mm). Writes CSVs and histograms | `python tools/pengwin_dataset_stats.py clinical=data/PENGWIN26_task3_clinical_fractures_train/mesh` |
-| `tools/order_matters.py` | Moves every fragment along a straight path to its ground-truth position, tries every order and counts collisions (both directions). Shows whether the order matters and where "largest first" gets stuck | `python tools/order_matters.py data/PENGWIN26_task3_clinical_fractures_train/mesh --n 170` |
-| `tools/gt_fit_check.py` | Gaps and overlaps between touching fragments in the ground-truth reduction (the basis for the 2 mm collision allowance) | `python tools/gt_fit_check.py data/PENGWIN26_task3_clinical_fractures_train/mesh --n 20` |
-| `tools/generate_synthetic_fracture.py` | Splits one NIfTI mask, or every template below a directory, into 3–5 connected fragments and exports exact ground truth | `python tools/generate_synthetic_fracture.py <file-or-directory> --seed 42` |
+| `tools/clinic_dataset_analysis/clinical_case_visualizer.py` | Shows one case before and after applying the ground-truth plan (PNG, or interactive with `--open3d`) | `python tools/clinic_dataset_analysis/clinical_case_visualizer.py <case>/peripelvic-fracture-fragments.obj <case>/plan_pl_gt.json --open3d` |
+| `tools/clinic_dataset_analysis/pengwin_dataset_stats.py` | Per case and fragment: how many fragments move, and by how much (rotation, mm). Writes CSVs and histograms | `python tools/clinic_dataset_analysis/pengwin_dataset_stats.py clinical=data/PENGWIN26_task3_clinical_fractures_train/mesh` |
+| `tools/clinic_dataset_analysis/order_matters.py` | Moves every fragment along a straight path to its ground-truth position, tries every order and counts collisions (both directions). Shows whether the order matters and where "largest first" gets stuck | `python tools/clinic_dataset_analysis/order_matters.py data/PENGWIN26_task3_clinical_fractures_train/mesh --n 170` |
+| `tools/clinic_dataset_analysis/gt_fit_check.py` | Gaps and overlaps between touching fragments in the ground-truth reduction (the basis for the 2 mm collision allowance) | `python tools/clinic_dataset_analysis/gt_fit_check.py data/PENGWIN26_task3_clinical_fractures_train/mesh --n 20` |
+| `tools/3d_synthetic_data/generate_synthetic_fracture.py` | Splits one NIfTI mask, or every template below a directory, into 3–5 connected fragments and exports exact ground truth | `python tools/3d_synthetic_data/generate_synthetic_fracture.py <file-or-directory> --seed 42` |
 
 ## Synthetic fracture: one case
 
@@ -34,7 +34,7 @@ set `BATCH_LIMIT` there for a smaller trial.
 The same pipeline can be run without Jupyter:
 
 ```bash
-python tools/generate_synthetic_fracture.py \
+python tools/3d_synthetic_data/generate_synthetic_fracture.py \
   data/PENGWIN26_task3_simulation_fractures_train/mask/1.3.6.1.4.1.9328.50.4.0001/LI/template.nii.gz \
   --output results/synthetic_single_case \
   --fragments 4 \
@@ -61,7 +61,7 @@ Pass the simulation `mask` directory instead of one file to process every
 intact `template.nii.gz` below it:
 
 ```bash
-python tools/generate_synthetic_fracture.py \
+python tools/3d_synthetic_data/generate_synthetic_fracture.py \
   data/PENGWIN26_task3_simulation_fractures_train/mask \
   --output results/synthetic_batch \
   --seed 42
