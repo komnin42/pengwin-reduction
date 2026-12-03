@@ -1,8 +1,8 @@
 """Visualize a PENGWIN 2026 Task 3 case: fragments as given vs. after applying the GT plan.
 
 Usage:
-    python view_pengwin.py fragments.obj plan_gt.json            # static before/after PNG (matplotlib only)
-    python view_pengwin.py fragments.obj plan_gt.json --open3d   # interactive 3D windows (pip install open3d)
+    python clinical_case_visualizer.py fragments.obj plan_gt.json            # static before/after PNG (matplotlib only)
+    python clinical_case_visualizer.py fragments.obj plan_gt.json --open3d   # interactive 3D windows (pip install open3d)
 
 The .obj holds one object per fragment ("o 1", "o 101", ...); the JSON holds a 4x4
 homogeneous transform per fragment_id. A transform is applied as  p' = R p + t.

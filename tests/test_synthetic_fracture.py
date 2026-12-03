@@ -29,7 +29,7 @@ from pengwin_reduction.synthetic_fracture import (
     validate_fragment_labels,
     write_multi_object_obj,
 )
-from tools.view_pengwin import load_obj_fragments
+from tools.clinic_dataset_analysis.clinical_case_visualizer import load_obj_fragments
 
 NIBABEL_AVAILABLE = importlib.util.find_spec("nibabel") is not None
 
