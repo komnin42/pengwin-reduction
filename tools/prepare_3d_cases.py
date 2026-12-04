@@ -33,8 +33,8 @@ from scipy.spatial import cKDTree
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
-from tools.view_pengwin import load_obj_fragments, load_plan  
-from tools.order_matters import Frag, depths  
+from tools.clinic_dataset_analysis.clinical_case_visualizer import load_obj_fragments, load_plan  
+from tools.clinic_dataset_analysis.order_matters import Frag, depths  
 
 
 # settings
