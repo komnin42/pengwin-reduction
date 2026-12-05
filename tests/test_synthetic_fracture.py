@@ -1,3 +1,10 @@
+"""Tests for the synthetic fracture generator (src/pengwin_reduction/synthetic_fracture.py).
+
+Run all tests with:  python -m pytest tests
+
+Each test builds a small fake bone (an egg shape) instead of a real CT mask, so the tests
+are fast and don't need the PENGWIN data.
+"""
 from dataclasses import asdict
 from pathlib import Path
 import importlib.util
@@ -9,17 +16,20 @@ from unittest import mock
 
 import numpy as np
 
+# Let Python find the code in src/ and tools/ without installing the project.
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT))
 
 from pengwin_reduction.synthetic_fracture import (
     FractureConfig,
+    away_from_neighbour_directions,
     Mesh,
     apply_transform,
     clean_mask,
     derive_case_seed,
     discover_template_masks,
+    find_start_overlaps,
     generate_batch,
     generate_single_case,
     labels_to_meshes,
@@ -31,21 +41,29 @@ from pengwin_reduction.synthetic_fracture import (
 )
 from tools.clinic_dataset_analysis.clinical_case_visualizer import load_obj_fragments
 
+# Some tests need nibabel (to read/write NIfTI files). They are skipped if it is not installed.
 NIBABEL_AVAILABLE = importlib.util.find_spec("nibabel") is not None
 
 
+# Tests for one case: cutting the bone, making meshes, moving the fragments, saving the files.
 class SyntheticFractureTests(unittest.TestCase):
+    # Runs once before all tests of this class: build the fake bone and the settings.
     @classmethod
     def setUpClass(cls):
+        # A 48 x 44 x 40 voxel grid with coordinates from -1 to 1.
         x, y, z = np.ogrid[-1:1:48j, -1:1:44j, -1:1:40j]
         # A small, asymmetric bone-like volume keeps the test fast.
         cls.mask = (x * x / 0.90**2 + y * y / 0.72**2 + z * z / 0.58**2) < 1
+        # Cut away one corner, so the shape is not perfectly symmetric.
         cls.mask &= ~((x > 0.20) & (y > 0.15) & (z > 0.10))
         cls.mask, _ = clean_mask(cls.mask)
+        # Affine = how voxel numbers turn into millimetres. Different voxel sizes (1.1, 0.9, 1.3 mm),
+        # a flipped x axis and a shift, to check that the code handles real-world coordinates.
         cls.affine = np.array(
             [[-1.1, 0, 0, 50], [0, 0.9, 0, -20], [0, 0, 1.3, 5], [0, 0, 0, 1]],
             dtype=float,
         )
+        # Smaller minimum sizes than the default, because the fake bone is much smaller than a real one.
         cls.config = FractureConfig(
             n_fragments=4,
             min_fragment_voxels=120,
@@ -54,39 +72,83 @@ class SyntheticFractureTests(unittest.TestCase):
             roughness_mm=1.2,
         )
 
+    # Cutting the bone: the same seed must give the same fragments, every fragment must be
+    # one connected piece, and together they must contain exactly all bone voxels (none lost).
     def test_split_is_exact_connected_and_reproducible(self):
+        # Cut the same bone twice with the same seed (123).
         labels_a, _ = split_mask_into_fragments(
             self.mask, self.affine, 4, np.random.default_rng(123), self.config
         )
         labels_b, _ = split_mask_into_fragments(
             self.mask, self.affine, 4, np.random.default_rng(123), self.config
         )
+        # Both results must be exactly the same (reproducible).
         np.testing.assert_array_equal(labels_a, labels_b)
+        # The fragments must be valid: 4 labels, each one connected piece.
         report = validate_fragment_labels(labels_a, self.mask, 4)
         self.assertTrue(report["valid"])
+        # All fragments together = all bone voxels, so nothing was lost.
         self.assertEqual(sum(item["voxels"] for item in report["fragments"]), int(self.mask.sum()))
 
+    # Meshes and moving: every fragment mesh must be closed (no holes), the biggest fragment
+    # (anchor) must not move, and moving a fragment and then applying the inverse matrix
+    # must bring it back exactly (this is what plan_pl_gt.json relies on).
     def test_mesh_displacements_round_trip(self):
         labels, _ = split_mask_into_fragments(
             self.mask, self.affine, 4, np.random.default_rng(7), self.config
         )
         report = validate_fragment_labels(labels, self.mask, 4)
         meshes = labels_to_meshes(labels, self.affine)
+        # Every mesh must be closed and clean ("watertight").
         for mesh in meshes.values():
             self.assertTrue(mesh_topology(mesh)["watertight_edge_manifold"])
         counts = {item["fragment_id"]: item["voxels"] for item in report["fragments"]}
         centroid = np.mean(np.vstack([mesh.vertices for mesh in meshes.values()]), axis=0)
+        # Move the fragments (rotation + shift) with seed 99.
         transforms, _, anchor = sample_fragment_displacements(
             meshes, counts, centroid, np.random.default_rng(99), self.config
         )
+        # There must be an anchor, and its matrix must be the identity (= no movement).
         self.assertIsNotNone(anchor)
         np.testing.assert_allclose(transforms[anchor], np.eye(4))
+        # Move every fragment and move it back with the inverse matrix:
+        # it must end up exactly where it started.
         for fragment_id, mesh in meshes.items():
             displaced = apply_transform(transforms[fragment_id], mesh.vertices)
             recovered = apply_transform(np.linalg.inv(transforms[fragment_id]), displaced)
             np.testing.assert_allclose(recovered, mesh.vertices, atol=1e-9)
 
+    def test_start_overlap_check(self):
+        # Check find_start_overlaps with two simple 10 mm cubes:
+        #  - side by side (moved 10 mm): they only touch -> no overlap
+        #  - moved only 5 mm: half of one cube is inside the other -> overlap
+        # Make a 10 x 10 x 10 voxel cube (1 voxel = 1 mm) and turn it into a mesh.
+        box = np.zeros((14, 14, 14), dtype=bool)
+        box[2:12, 2:12, 2:12] = True
+        cube = labels_to_meshes(box.astype(np.uint8), np.eye(4))["1"]
+        # Two copies of the cube, the second one moved along x.
+        touching = {"1": cube, "2": Mesh(cube.vertices + [10.0, 0, 0], cube.faces)}
+        overlapping = {"1": cube, "2": Mesh(cube.vertices + [5.0, 0, 0], cube.faces)}
+        # Touching cubes: empty list = no overlap found.
+        self.assertEqual(find_start_overlaps(touching, self.config), [])
+        # Overlapping cubes: the pair ("1", "2") is found.
+        self.assertEqual(find_start_overlaps(overlapping, self.config)[0]["pair"], ["1", "2"])
+
+    def test_away_from_neighbour_directions(self):
+        # Two 10 mm cubes side by side along x, touching at x = 12 mm.
+        # Cube 1 (left) should be pushed to the left (-x), cube 2 (right) to the right (+x).
+        box = np.zeros((14, 14, 14), dtype=bool)
+        box[2:12, 2:12, 2:12] = True
+        cube = labels_to_meshes(box.astype(np.uint8), np.eye(4))["1"]
+        meshes = {"1": cube, "2": Mesh(cube.vertices + [10.0, 0, 0], cube.faces)}
+        directions = away_from_neighbour_directions(meshes)
+        np.testing.assert_allclose(directions["1"], [-1, 0, 0], atol=1e-6)
+        np.testing.assert_allclose(directions["2"], [1, 0, 0], atol=1e-6)
+
+    # Saving: the OBJ files written by the generator must be readable by load_obj_fragments
+    # (tools/clinic_dataset_analysis/clinical_case_visualizer.py), the loader the rest of the project uses.
     def test_obj_is_compatible_with_existing_loader(self):
+        # Two tiny meshes, one triangle each.
         meshes = {
             "1": Mesh(
                 vertices=np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], dtype=float),
@@ -97,15 +159,19 @@ class SyntheticFractureTests(unittest.TestCase):
                 faces=np.array([[0, 1, 2]], dtype=int),
             ),
         }
+        # Write them into a temporary folder (deleted after the test) and read them back.
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "fragments.obj"
             write_multi_object_obj(meshes, path)
             loaded = load_obj_fragments(path)
+        # Same fragment ids, same points and same triangles as before.
         self.assertEqual(set(loaded), {"1", "2"})
         for fragment_id in meshes:
             np.testing.assert_allclose(loaded[fragment_id][0], meshes[fragment_id].vertices)
             np.testing.assert_array_equal(loaded[fragment_id][1], meshes[fragment_id].faces)
 
+    # Whole pipeline for one case: from a NIfTI mask to all output files.
+    # Also checks that running it again in the same folder removes old leftover files.
     @unittest.skipUnless(NIBABEL_AVAILABLE, "nibabel is not installed in the active environment")
     def test_end_to_end_nifti_export_and_stale_cleanup(self):
         import nibabel as nib
@@ -114,8 +180,10 @@ class SyntheticFractureTests(unittest.TestCase):
             folder = Path(folder)
             input_path = folder / "input.nii.gz"
             output_dir = folder / "output"
+            # Save the fake bone as a NIfTI file, like a real template.nii.gz.
             nib.save(nib.Nifti1Image(self.mask.astype(np.uint8), self.affine), input_path)
 
+            # Run the whole generator on it.
             metadata = generate_single_case(
                 input_path,
                 output_dir,
@@ -123,19 +191,27 @@ class SyntheticFractureTests(unittest.TestCase):
                 config=self.config,
                 make_preview=False,
             )
+            # The label file must contain background (0) and the fragments 1-4,
+            # and keep the same affine (same millimetre coordinates) as the input.
             output_image = nib.load(output_dir / "fracture_labels.nii.gz")
             output_labels = np.asanyarray(output_image.dataobj)
             self.assertEqual(np.unique(output_labels).tolist(), [0, 1, 2, 3, 4])
             np.testing.assert_allclose(output_image.affine, self.affine)
+            # All fragments valid and all meshes closed.
             self.assertTrue(metadata["validation"]["valid"])
             self.assertTrue(all(x["mesh_topology"]["watertight_edge_manifold"] for x in metadata["fragments"].values()))
+            # The accepted displacement has no start overlap.
+            self.assertEqual(metadata["displacement_attempts"][-1]["overlaps"], [])
 
+            # The ground truth file must have one entry per fragment.
             plan = json.loads((output_dir / "plan_pl_gt.json").read_text(encoding="utf-8"))
             self.assertEqual([entry["fragment_id"] for entry in plan], ["1", "2", "3", "4"])
 
             # A repeated run owns and cleans only its known generated artefacts.
             stale_fragment = output_dir / "fragments" / "fragment_99_intact.obj"
             stale_preview = output_dir / "preview.png"
+            # Put two fake old files in the folder, then run the generator again.
+            # Afterwards they must be gone.
             stale_fragment.write_text("stale", encoding="utf-8")
             stale_preview.write_text("stale", encoding="utf-8")
             generate_single_case(
@@ -149,7 +225,11 @@ class SyntheticFractureTests(unittest.TestCase):
             self.assertFalse(stale_preview.exists())
 
 
+# Tests for many cases at once (generate_batch).
+# Most of them use a fake generator (see _fake_generate_single_case), so they only test
+# the batch logic (finding files, seeds, skipping, failures) and run in a second.
 class SyntheticFractureBatchTests(unittest.TestCase):
+    # Helper: create an empty placeholder file at root/relative_path.
     @staticmethod
     def _create_input(root: Path, relative_path: str) -> Path:
         path = root / relative_path
@@ -157,6 +237,8 @@ class SyntheticFractureBatchTests(unittest.TestCase):
         path.write_bytes(b"test placeholder")
         return path
 
+    # Helper: pretends to be generate_single_case. It does not cut anything,
+    # it only writes all the output files a real run would write (with dummy content).
     @staticmethod
     def _fake_generate_single_case(
         input_path,
@@ -202,34 +284,46 @@ class SyntheticFractureBatchTests(unittest.TestCase):
         )
         return metadata
 
+    # Finding inputs: only files called template.nii / template.nii.gz are used.
+    # The ready-made fracture_*.nii.gz files and other files must be ignored.
     def test_discovery_only_finds_exact_template_names(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            # .resolve() gives the real path. On macOS the temp folder /var/... is a link to
+            # /private/var/..., and discover_template_masks returns real paths, so the test
+            # must compare against the real path too.
+            root = Path(folder).resolve()
             self._create_input(root, "case_b/RI/template.nii.gz")
             self._create_input(root, "case_a/LI/template.nii")
             self._create_input(root, "case_a/LI/fractures/fracture_1.nii.gz")
             self._create_input(root, "case_a/LI/other.nii.gz")
 
+            # Only the two template files are found, sorted by path.
             found = [path.relative_to(root).as_posix() for path in discover_template_masks(root)]
             self.assertEqual(found, ["case_a/LI/template.nii", "case_b/RI/template.nii.gz"])
 
+            # An empty folder must give an error.
             empty = root / "empty"
             empty.mkdir()
             with self.assertRaises(FileNotFoundError):
                 discover_template_masks(empty)
 
+            # Two templates in the same folder would write into the same output folder -> error.
             duplicate_root = root / "duplicates"
             self._create_input(duplicate_root, "case/LI/template.nii")
             self._create_input(duplicate_root, "case/LI/template.nii.gz")
             with self.assertRaisesRegex(ValueError, "share one output directory"):
                 discover_template_masks(duplicate_root)
 
+    # Seeds: each case gets its own seed from the master seed and its path.
+    # Same input -> same seed; other case or other master seed -> different seed.
     def test_case_seeds_are_stable_distinct_and_order_independent(self):
         li = derive_case_seed(42, "case/LI/template.nii.gz")
         self.assertEqual(li, derive_case_seed(42, "case/LI/template.nii.gz"))
         self.assertNotEqual(li, derive_case_seed(42, "case/RI/template.nii.gz"))
         self.assertNotEqual(li, derive_case_seed(43, "case/LI/template.nii.gz"))
 
+    # Batch: output folders mirror the input folders, every case gets its own seed,
+    # and a second run skips cases that are already complete.
     def test_batch_preserves_paths_uses_unique_seeds_and_resumes(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
@@ -238,6 +332,8 @@ class SyntheticFractureBatchTests(unittest.TestCase):
             self._create_input(input_root, "case_a/LI/template.nii.gz")
             self._create_input(input_root, "case_a/RI/template.nii.gz")
             self._create_input(input_root, "case_a/SA/template.nii.gz")
+            # 3 inputs, but limit=2 -> only the first 2 are made.
+            # mock.patch swaps the real generator for the fake one during this block.
             config = FractureConfig(n_fragments=3)
 
             with mock.patch(
@@ -252,6 +348,8 @@ class SyntheticFractureBatchTests(unittest.TestCase):
                     make_preview=False,
                     limit=2,
                 )
+            # Generator called twice, 2 cases created, none failed, output folders like the input,
+            # two different seeds, and a batch_summary.json was written.
             self.assertEqual(generator.call_count, 2)
             self.assertEqual(summary["summary"]["created"], 2)
             self.assertEqual(summary["summary"]["failed"], 0)
@@ -274,9 +372,12 @@ class SyntheticFractureBatchTests(unittest.TestCase):
                     make_preview=False,
                     limit=2,
                 )
+            # Second run: both cases are complete already -> generator not called, both skipped.
             generator.assert_not_called()
             self.assertEqual(resumed["summary"]["skipped"], 2)
 
+            # Empty one output file of case_a/LI (as if a run was cut off). The next run must
+            # make only this case again and skip the other.
             (output_root / "case_a/LI/reduced-fragments.obj").write_bytes(b"")
             with mock.patch(
                 "pengwin_reduction.synthetic_fracture.generate_single_case",
@@ -290,6 +391,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
                     make_preview=False,
                     limit=2,
                 )
+            # Only the broken case was made again.
             self.assertEqual(generator.call_count, 1)
             self.assertEqual(repaired["summary"]["created"], 1)
             self.assertEqual(repaired["summary"]["skipped"], 1)
@@ -305,10 +407,12 @@ class SyntheticFractureBatchTests(unittest.TestCase):
                     config=config,
                     make_preview=False,
                     limit=2,
+                    # overwrite=True: make every case again, even complete ones.
                     overwrite=True,
                 )
             self.assertEqual(generator.call_count, 2)
 
+    # Failures: if one case fails, the batch notes the error and goes on with the next case.
     def test_batch_records_failure_and_continues(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
@@ -317,6 +421,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
             self._create_input(input_root, "case/LI/template.nii.gz")
             self._create_input(input_root, "case/RI/template.nii.gz")
 
+            # Fake generator that fails for LI and works for RI.
             def generate_or_fail(input_path, *args, **kwargs):
                 if Path(input_path).parent.name == "LI":
                     raise RuntimeError("no valid split")
@@ -333,6 +438,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
                     make_preview=False,
                 )
 
+            # Both cases tried: 1 created, 1 failed, and the error is saved in the summary.
             self.assertEqual(generator.call_count, 2)
             self.assertEqual(summary["summary"]["created"], 1)
             self.assertEqual(summary["summary"]["failed"], 1)
@@ -340,6 +446,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
             self.assertEqual(failed["error_type"], "RuntimeError")
             self.assertEqual(failed["error"], "no valid split")
 
+    # Real batch (no fake generator) on one small fake bone: all output files must exist.
     @unittest.skipUnless(NIBABEL_AVAILABLE, "nibabel is not installed in the active environment")
     def test_batch_end_to_end(self):
         import nibabel as nib
@@ -378,5 +485,6 @@ class SyntheticFractureBatchTests(unittest.TestCase):
                 self.assertTrue((case_output / filename).is_file(), filename)
 
 
+# Allows running this file directly: python tests/test_synthetic_fracture.py
 if __name__ == "__main__":
     unittest.main()

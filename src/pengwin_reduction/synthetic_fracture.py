@@ -63,6 +63,17 @@ class FractureConfig:
     translation_max_mm: float = 12.0
     tangential_jitter_mm: float = 2.0
     keep_largest_fixed: bool = True
+    # Start overlap check: if moved fragments stick into each other, they are moved again.
+    # The tries go in three steps, from "change as little as possible" to "change more":
+    #   1. full_rotation_attempts:  new random draw, same rotation, same outward direction
+    #   2. away_direction_attempts: same rotation, but push each fragment away from its neighbours
+    #   3. the rest:                away from neighbours AND a smaller rotation (x retry_rotation_scale each try)
+    max_displacement_attempts: int = 15  # how many tries in total before the case counts as failed
+    full_rotation_attempts: int = 5      # step 1 tries (the first one is the original draw)
+    away_direction_attempts: int = 5     # step 2 tries
+    retry_rotation_scale: float = 0.8    # step 3: max rotation x 0.8 each try (12 -> 9.6 -> 7.7 deg ...)
+    overlap_tolerance_mm: float = 2.0    # deeper than this inside the other fragment = overlap (proposal: 2 mm)
+    overlap_min_points: int = 3          # at least this many such points (same rule as order_matters.py)
 
     def __post_init__(self) -> None:
         if not 2 <= self.min_fragments <= self.max_fragments:
@@ -87,6 +98,14 @@ class FractureConfig:
             raise ValueError("Invalid translation interval")
         if self.tangential_jitter_mm < 0:
             raise ValueError("tangential_jitter_mm must be non-negative")
+        if self.max_displacement_attempts < 1:
+            raise ValueError("max_displacement_attempts must be positive")
+        if self.full_rotation_attempts < 1 or self.away_direction_attempts < 0:
+            raise ValueError("full_rotation_attempts must be positive, away_direction_attempts non-negative")
+        if not 0.0 < self.retry_rotation_scale <= 1.0:
+            raise ValueError("retry_rotation_scale must lie in (0, 1]")
+        if self.overlap_tolerance_mm < 0 or self.overlap_min_points < 1:
+            raise ValueError("Invalid overlap check settings")
 
     def choose_fragment_count(self, rng: np.random.Generator) -> int:
         if self.n_fragments is not None:
@@ -448,8 +467,14 @@ def sample_fragment_displacements(
     bone_centroid_world: np.ndarray,
     rng: np.random.Generator,
     config: FractureConfig,
+    directions: Mapping[str, np.ndarray] | None = None,
 ) -> tuple[dict[str, np.ndarray], dict[str, dict[str, Any]], str | None]:
-    """Sample rigid intact-to-fractured transforms in world coordinates."""
+    """Sample rigid intact-to-fractured transforms in world coordinates.
+
+    By default every fragment is pushed outwards (away from the bone centre).
+    ``directions`` can give another push direction per fragment, e.g. away from its
+    neighbours (used when the outward push makes fragments overlap).
+    """
 
     anchor = max(voxel_counts, key=voxel_counts.get) if config.keep_largest_fixed else None
     transforms: dict[str, np.ndarray] = {}
@@ -472,6 +497,9 @@ def sample_fragment_displacements(
             if np.linalg.norm(outward) < 1e-9:
                 outward = rng.normal(size=3)
             outward /= np.linalg.norm(outward)
+            # Use the given direction instead of "away from the bone centre", if there is one.
+            if directions is not None and fragment_id in directions:
+                outward = np.asarray(directions[fragment_id], dtype=float)
             tangent = rng.normal(size=3)
             tangent -= np.dot(tangent, outward) * outward
             if np.linalg.norm(tangent) > 1e-9:
@@ -494,6 +522,145 @@ def sample_fragment_displacements(
             "fractured_to_intact_ground_truth": np.linalg.inv(transform).tolist(),
         }
     return transforms, details, anchor
+
+
+# ------------------------------------------------------------------ start overlap check
+# After the fragments are moved, some of them can stick into each other. That is not
+# realistic (real bone pieces can't be inside each other), so we check for it here.
+
+
+def _outward_vertex_normals(mesh: Mesh) -> np.ndarray:
+    """For every vertex, a direction that points out of the fragment (its "normal").
+
+    We need it to tell if a point is inside or outside the fragment.
+    """
+
+    vertices, faces = mesh.vertices, mesh.faces
+    # The three corners of every triangle.
+    a, b, c = vertices[faces[:, 0]], vertices[faces[:, 1]], vertices[faces[:, 2]]
+    # Cross product = a direction standing straight up on the triangle.
+    # Its length is twice the triangle area, so big triangles count more.
+    face_normals = np.cross(b - a, c - a)
+    # Add the triangle normals to their three corners ...
+    normals = np.zeros_like(vertices)
+    for corner in range(3):
+        np.add.at(normals, faces[:, corner], face_normals)
+    # ... and make every normal 1 long (1e-12 avoids dividing by zero).
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True) + 1e-12
+    # The normals could all point inwards instead of outwards. A closed surface whose
+    # normals point outwards has a positive volume, so if the volume is negative we flip them.
+    if np.einsum("ij,ij->i", a, np.cross(b, c)).sum() < 0:
+        normals = -normals
+    return normals
+
+
+def _voxel_sample(points: np.ndarray, spacing_mm: float = 3.0) -> np.ndarray:
+    """Keep only one point per 3 mm cube, so the check stays fast.
+
+    A fragment has many thousand vertices; checking every one is slow and not needed.
+    """
+
+    # Which 3 mm cube each point falls into (cube number in x, y and z).
+    keys = np.floor(points / spacing_mm).astype(np.int64)
+    # Keep the first point of every cube.
+    _, index = np.unique(keys, axis=0, return_index=True)
+    return points[np.sort(index)]
+
+
+def find_start_overlaps(meshes: Mapping[str, Mesh], config: FractureConfig) -> list[dict[str, Any]]:
+    """Find pairs of fragments that stick into each other.
+
+    Same rule as tools/clinic_dataset_analysis/order_matters.py and tools/prepare_3d_cases.py: a pair overlaps
+    if at least ``overlap_min_points`` points are deeper than ``overlap_tolerance_mm``
+    inside the other fragment (2 mm and 3 points by default, like in our proposal).
+
+    Returns a list like [{"pair": ["2", "3"], "points_inside": 15}], empty if all is fine.
+    """
+
+    from scipy.spatial import cKDTree  # fast way to find the closest point
+
+    # Prepare every fragment once:
+    #   search tree (to find its closest vertex fast), its vertices, its outward normals,
+    #   and a few sample points (one per 3 mm) that we test against the other fragments.
+    prepared = {}
+    for fragment_id, mesh in meshes.items():
+        prepared[fragment_id] = (
+            cKDTree(mesh.vertices),
+            mesh.vertices,
+            _outward_vertex_normals(mesh),
+            _voxel_sample(mesh.vertices),
+        )
+
+    def points_inside(points: np.ndarray, other_id: str) -> int:
+        """How many of these points lie deeper than the allowed depth inside fragment other_id."""
+        tree, vertices, normals, _ = prepared[other_id]
+        # Closest vertex of the other fragment for every point. Points further away than
+        # 20 mm can't be inside, so they get distance "inf" and are skipped.
+        distance, nearest = tree.query(points, distance_upper_bound=20.0)
+        close = np.isfinite(distance)
+        # Depth = how far the point lies behind the surface, measured along the outward normal.
+        # Positive = inside the other fragment, negative = outside.
+        depth = -np.einsum(
+            "ij,ij->i", points[close] - vertices[nearest[close]], normals[nearest[close]]
+        )
+        return int((depth > config.overlap_tolerance_mm).sum())
+
+    overlaps = []
+    ids = sorted(meshes, key=int)
+    # Every pair only once: (1,2), (1,3), (2,3), ...
+    for i, first in enumerate(ids):
+        for second in ids[i + 1:]:
+            # Check both directions: points of first inside second, and points of second inside first.
+            inside = points_inside(prepared[first][3], second) + points_inside(prepared[second][3], first)
+            if inside >= config.overlap_min_points:
+                overlaps.append({"pair": [first, second], "points_inside": inside})
+    return overlaps
+
+
+def away_from_neighbour_directions(meshes: Mapping[str, Mesh], contact_mm: float = 1.0) -> dict[str, np.ndarray]:
+    """For every fragment, a direction that points away from the fragments it touches.
+
+    Works on the intact meshes, where the fragments still touch at the fracture faces.
+    For fragment a and each neighbour b we take the middle of their contact area and
+    point from there to the middle of a. Bigger contact areas count more. Fragments
+    without neighbours get no direction (they keep the normal outward push).
+    """
+
+    from scipy.spatial import cKDTree
+
+    trees = {fid: cKDTree(mesh.vertices) for fid, mesh in meshes.items()}
+    directions = {}
+    for a, mesh in meshes.items():
+        center = mesh.vertices.mean(axis=0)
+        total = np.zeros(3)
+        for b in meshes:
+            if a == b:
+                continue
+            # Points of a that touch b (closer than contact_mm) = fracture face between a and b.
+            distance, _ = trees[b].query(mesh.vertices, distance_upper_bound=contact_mm)
+            contact = mesh.vertices[np.isfinite(distance)]
+            if len(contact) == 0:
+                continue
+            away = center - contact.mean(axis=0)  # from the contact area to the middle of a
+            if np.linalg.norm(away) > 1e-9:
+                total += len(contact) * away / np.linalg.norm(away)  # weighted by contact size
+        if np.linalg.norm(total) > 1e-9:
+            directions[a] = total / np.linalg.norm(total)
+    return directions
+
+
+def _attempt_plan(attempt: int, config: FractureConfig) -> tuple[float, bool]:
+    """Max rotation and push direction for one try (see the three steps in FractureConfig).
+
+    Returns (max_rotation_deg, push_away_from_neighbours).
+    """
+
+    if attempt < config.full_rotation_attempts:
+        return config.max_rotation_deg, False  # step 1
+    if attempt < config.full_rotation_attempts + config.away_direction_attempts:
+        return config.max_rotation_deg, True  # step 2
+    shrink_steps = attempt - config.full_rotation_attempts - config.away_direction_attempts + 1
+    return config.max_rotation_deg * config.retry_rotation_scale**shrink_steps, True  # step 3
 
 
 def write_multi_object_obj(meshes: Mapping[str, Mesh], path: str | Path) -> None:
@@ -617,10 +784,45 @@ def generate_single_case(
 
     voxel_counts = {item["fragment_id"]: int(item["voxels"]) for item in validation["fragments"]}
     bone_centroid_world = voxel_to_world(np.argwhere(mask), affine).mean(axis=0)
-    transforms, transform_details, anchor = sample_fragment_displacements(
-        meshes, voxel_counts, bone_centroid_world, rng, config
-    )
-    displaced = _displaced_meshes(meshes, transforms)
+    # Move the fragments away from their correct position (the "fracture").
+    # If some fragments stick into each other afterwards, we try again (see FractureConfig):
+    #   step 1: new random draw, same rotation (up to 12 deg), pushed away from the bone centre
+    #   step 2: same rotation, but each fragment pushed away from its neighbours
+    #   step 3: away from neighbours and a smaller rotation (9.6, 7.7, ... deg)
+    # We change as little as possible first, so the cases stay as realistic as possible.
+    # The first try uses the random numbers exactly as before, so cases without
+    # overlap stay exactly the same as in earlier runs.
+    away_directions = None  # only computed if step 2 is reached
+    displacement_attempts: list[dict[str, Any]] = []  # saved in metadata.json, to see what happened
+    for attempt in range(config.max_displacement_attempts):
+        max_rotation_deg, push_away = _attempt_plan(attempt, config)
+        if push_away and away_directions is None:
+            away_directions = away_from_neighbour_directions(meshes)
+        attempt_config = replace(config, max_rotation_deg=max_rotation_deg)
+        # Pick a random rotation and shift for every fragment (the biggest one stays fixed).
+        transforms, transform_details, anchor = sample_fragment_displacements(
+            meshes, voxel_counts, bone_centroid_world, rng, attempt_config,
+            directions=away_directions if push_away else None,
+        )
+        displaced = _displaced_meshes(meshes, transforms)
+        # Do any fragments stick into each other now?
+        overlaps = find_start_overlaps(displaced, config)
+        displacement_attempts.append(
+            {
+                "max_rotation_deg": max_rotation_deg,
+                "direction": "away_from_neighbours" if push_away else "outward",
+                "overlaps": overlaps,
+            }
+        )
+        if not overlaps:
+            break  # no overlap -> keep this displacement
+    else:
+        # All tries had an overlap. The case fails; in a batch it is recorded as
+        # "failed" in batch_summary.json and the next case is processed.
+        raise RuntimeError(
+            f"Fragments still overlap at the start after {config.max_displacement_attempts} "
+            f"displacement attempts: {overlaps}. Try a different seed or a smaller rotation."
+        )
 
     label_path = output_dir / "fracture_labels.nii.gz"
     reduced_obj_path = output_dir / "reduced-fragments.obj"
@@ -680,6 +882,7 @@ def generate_single_case(
         "cuts": cuts,
         "validation": validation,
         "anchor_fragment_id": anchor,
+        "displacement_attempts": displacement_attempts,
         "fragments": {
             fragment_id: {
                 "voxels": voxel_counts[fragment_id],
@@ -990,6 +1193,12 @@ def build_argument_parser() -> argparse.ArgumentParser:
         metavar=("MIN", "MAX"),
         default=(4.0, 12.0),
     )
+    parser.add_argument(
+        "--max-displacement-attempts",
+        type=int,
+        default=15,
+        help="how often to move the fragments again if they overlap at the start",
+    )
     parser.add_argument("--move-all", action="store_true", help="also move the largest reference fragment")
     parser.add_argument("--no-preview", action="store_true", help="do not render preview.png")
     parser.add_argument("--limit", type=int, help="batch only: process the first N templates")
@@ -1026,6 +1235,7 @@ def main(argv: list[str] | None = None) -> None:
         translation_min_mm=args.translation_mm[0],
         translation_max_mm=args.translation_mm[1],
         keep_largest_fixed=not args.move_all,
+        max_displacement_attempts=args.max_displacement_attempts,
     )
 
     if args.input.is_dir():
