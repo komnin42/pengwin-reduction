@@ -101,7 +101,9 @@ def straight_path(G, center, steps):
 
 # ------------------------------------------------------------------ per case
 def analyse_case(case_dir, tols, min_points, steps, max_orders):
-    obj = [f for f in os.listdir(case_dir) if f.endswith(".obj")][0]
+    # Generated cases have two OBJ files (intact and displaced): use the displaced one.
+    objs = sorted(f for f in os.listdir(case_dir) if f.endswith(".obj"))
+    obj = "peripelvic-fracture-fragments.obj" if "peripelvic-fracture-fragments.obj" in objs else objs[0]
     fr = {k: Frag(k, V, F) for k, (V, F) in load_obj(os.path.join(case_dir, obj)).items()}
     gt = {d["fragment_id"]: np.asarray(d["transformation"])
           for d in json.load(open(os.path.join(case_dir, "plan_pl_gt.json")))}

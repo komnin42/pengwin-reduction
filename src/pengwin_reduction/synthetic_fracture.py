@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
 import hashlib
 from importlib.metadata import PackageNotFoundError, version as package_version
 import json
@@ -63,6 +64,13 @@ class FractureConfig:
     translation_max_mm: float = 12.0
     tangential_jitter_mm: float = 2.0
     keep_largest_fixed: bool = True
+    # How far the fragments are moved:
+    #   "uniform":  rotation up to max_rotation_deg and a shift of translation_min_mm..translation_max_mm
+    #   "clinical": every fragment gets the (rotation, movement) of a real moving fragment from the
+    #               170 clinical PENGWIN cases (see clinical_displacements.json)
+    displacement_model: str = "uniform"
+    clinical_displacements_file: str | None = None  # None = clinical_displacements.json next to this file
+    rotation_scale: float = 1.0  # set by the overlap tries (step 3) to make the clinical rotation smaller
     # Start overlap check: if moved fragments stick into each other, they are moved again.
     # The tries go in three steps, from "change as little as possible" to "change more":
     #   1. full_rotation_attempts:  new random draw, same rotation, same outward direction
@@ -98,6 +106,10 @@ class FractureConfig:
             raise ValueError("Invalid translation interval")
         if self.tangential_jitter_mm < 0:
             raise ValueError("tangential_jitter_mm must be non-negative")
+        if self.displacement_model not in ("uniform", "clinical"):
+            raise ValueError('displacement_model must be "uniform" or "clinical"')
+        if not 0.0 <= self.rotation_scale <= 1.0:
+            raise ValueError("rotation_scale must lie in [0, 1]")
         if self.max_displacement_attempts < 1:
             raise ValueError("max_displacement_attempts must be positive")
         if self.full_rotation_attempts < 1 or self.away_direction_attempts < 0:
@@ -461,6 +473,59 @@ def apply_transform(transform: np.ndarray, points: np.ndarray) -> np.ndarray:
     return points @ transform[:3, :3].T + transform[:3, 3]
 
 
+CLINICAL_DISPLACEMENTS_FILE = Path(__file__).with_name("clinical_displacements.json")
+
+
+@lru_cache(maxsize=4)
+def load_clinical_displacements(path: str | None = None) -> np.ndarray:
+    """(rotation_deg, movement_mm) of every moving fragment in the clinical PENGWIN cases.
+
+    One row per fragment, 811 rows for the 170 training cases. Made with
+    tools/clinic_dataset_analysis/pengwin_dataset_stats.py.
+    """
+
+    data = json.loads(Path(path or CLINICAL_DISPLACEMENTS_FILE).read_text(encoding="utf-8"))
+    table = np.asarray(data["fragments"], dtype=float)
+    if table.ndim != 2 or table.shape[1] != 2 or len(table) == 0:
+        raise ValueError("Expected a non-empty list of [rotation_deg, movement_mm] pairs")
+    return table
+
+
+def _shift_for_mean_movement(
+    vertices: np.ndarray,
+    rotation: np.ndarray,
+    pivot: np.ndarray,
+    direction: np.ndarray,
+    extra_shift: np.ndarray,
+    target_mm: float,
+) -> float:
+    """How far to shift along ``direction`` so the fragment moves ``target_mm`` on average.
+
+    "Movement" is measured like in the clinical statistics: the mean distance the
+    fragment's points travel. The rotation alone already moves the points a bit, so the
+    shift only has to add the rest (0 if the rotation alone is already enough).
+    """
+
+    points = vertices[:: max(1, len(vertices) // 2000)]  # a few thousand points are enough
+    rotated = (points - pivot) @ rotation.T + pivot
+
+    def mean_movement(shift: float) -> float:
+        return float(np.linalg.norm(rotated + shift * direction + extra_shift - points, axis=1).mean())
+
+    if mean_movement(0.0) >= target_mm:
+        return 0.0
+    low, high = 0.0, max(1.0, target_mm)
+    while mean_movement(high) < target_mm:  # make high big enough
+        high *= 2
+    for _ in range(40):  # bisection: halve the interval until it is tiny
+        middle = (low + high) / 2
+        if mean_movement(middle) < target_mm:
+            low = middle
+        else:
+            high = middle
+    return (low + high) / 2
+
+
 def sample_fragment_displacements(
     meshes: Mapping[str, Mesh],
     voxel_counts: Mapping[str, int],
@@ -496,7 +561,38 @@ def sample_fragment_displacements(
         angle_deg = 0.0
         translation = np.zeros(3)
 
-        if fragment_id != anchor:
+        clinical_sample = None
+        if fragment_id != anchor and config.displacement_model == "clinical":
+            # Take the rotation and movement of a random real fragment from the clinical cases.
+            table = load_clinical_displacements(config.clinical_displacements_file)
+            clinical_rotation, clinical_movement = table[int(rng.integers(len(table)))]
+            clinical_sample = {"rotation_deg": float(clinical_rotation), "movement_mm": float(clinical_movement)}
+            axis = rng.normal(size=3)
+            axis /= np.linalg.norm(axis)
+            angle_deg = float(clinical_rotation) * config.rotation_scale
+            rotation = Rotation.from_rotvec(np.deg2rad(angle_deg) * axis).as_matrix()
+            pivot = np.asarray(pivots[fragment_id], dtype=float) if pivots is not None and fragment_id in pivots else center
+
+            outward = center - bone_centroid_world
+            if np.linalg.norm(outward) < 1e-9:
+                outward = rng.normal(size=3)
+            outward /= np.linalg.norm(outward)
+            if directions is not None and fragment_id in directions:
+                outward = np.asarray(directions[fragment_id], dtype=float)
+            tangent = rng.normal(size=3)
+            tangent -= np.dot(tangent, outward) * outward
+            if np.linalg.norm(tangent) > 1e-9:
+                tangent /= np.linalg.norm(tangent)
+            tangential = float(rng.uniform(-config.tangential_jitter_mm, config.tangential_jitter_mm)) * tangent
+            # Shift outwards just as far as needed to reach the clinical movement.
+            radial_distance = _shift_for_mean_movement(
+                mesh.vertices, rotation, pivot, outward, tangential, float(clinical_movement)
+            )
+            translation = radial_distance * outward + tangential
+            transform[:3, :3] = rotation
+            transform[:3, 3] = pivot + translation - rotation @ pivot
+
+        elif fragment_id != anchor:
             axis = rng.normal(size=3)
             axis /= np.linalg.norm(axis)
             angle_deg = float(rng.uniform(-config.max_rotation_deg, config.max_rotation_deg))
@@ -528,6 +624,7 @@ def sample_fragment_displacements(
             "centroid_world_mm": [float(x) for x in center],
             "rotation_deg": angle_deg,
             "net_translation_mm": [float(x) for x in translation],
+            "clinical_sample": clinical_sample,
             "intact_to_fractured": transform.tolist(),
             "fractured_to_intact_ground_truth": np.linalg.inv(transform).tolist(),
         }
@@ -742,7 +839,9 @@ def _displace_without_overlap(
         max_rotation_deg, push_away = _attempt_plan(attempt, config)
         if push_away and away_directions is None:
             away_directions = away_from_neighbour_directions(meshes)
-        attempt_config = replace(config, max_rotation_deg=max_rotation_deg)
+        # Uniform model: smaller max_rotation_deg. Clinical model: smaller rotation_scale.
+        scale = max_rotation_deg / config.max_rotation_deg if config.max_rotation_deg > 0 else 1.0
+        attempt_config = replace(config, max_rotation_deg=max_rotation_deg, rotation_scale=scale)
         # Pick a random rotation and shift for every fragment (the biggest one stays fixed).
         transforms, transform_details, anchor = sample_fragment_displacements(
             meshes, voxel_counts, centroid_world, rng, attempt_config,
@@ -773,8 +872,12 @@ def _displace_without_overlap(
     return transforms, transform_details, anchor, displaced, displacement_attempts
 
 
-def write_multi_object_obj(meshes: Mapping[str, Mesh], path: str | Path) -> None:
-    """Write triangle meshes using global 1-based OBJ indices and object IDs."""
+def write_multi_object_obj(meshes: Mapping[str, Mesh], path: str | Path, decimals: int = 6) -> None:
+    """Write triangle meshes using global 1-based OBJ indices and object IDs.
+
+    ``decimals``: digits after the point for the coordinates (mm). 3 digits = 0.001 mm,
+    which is more than precise enough and makes the files about a third smaller.
+    """
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -784,7 +887,7 @@ def write_multi_object_obj(meshes: Mapping[str, Mesh], path: str | Path) -> None
         for fragment_id in sorted(meshes, key=int):
             mesh = meshes[fragment_id]
             handle.write(f"o {fragment_id}\n")
-            handle.writelines(f"v {x:.6f} {y:.6f} {z:.6f}\n" for x, y, z in mesh.vertices)
+            handle.writelines(f"v {x:.{decimals}f} {y:.{decimals}f} {z:.{decimals}f}\n" for x, y, z in mesh.vertices)
             handle.writelines(
                 f"f {a + 1 + vertex_offset} {b + 1 + vertex_offset} {c + 1 + vertex_offset}\n"
                 for a, b, c in mesh.faces
@@ -1312,8 +1415,14 @@ def generate_pelvis_case(
     config: FractureConfig | None = None,
     pelvis_config: PelvisConfig | None = None,
     make_preview: bool = True,
+    save_fragment_files: bool = False,
 ) -> dict[str, Any]:
-    """Make one whole-pelvis case from the SA, LI and RI templates of one sample."""
+    """Make one whole-pelvis case from the SA, LI and RI templates of one sample.
+
+    To save disk space (a pelvis is big), the coordinates are written with 3 decimals and
+    the extra one-file-per-fragment copies in fragments/ are only written if
+    ``save_fragment_files`` is True. The two combined OBJ files contain all fragments.
+    """
 
     config = config or FractureConfig()
     pelvis_config = pelvis_config or PelvisConfig()
@@ -1411,11 +1520,14 @@ def generate_pelvis_case(
     if not make_preview and preview_path.exists():
         preview_path.unlink()
 
-    write_multi_object_obj(meshes, output_dir / "reduced-fragments.obj")
-    write_multi_object_obj(displaced, output_dir / "peripelvic-fracture-fragments.obj")
-    for fragment_id in sorted(meshes, key=int):
-        write_multi_object_obj({fragment_id: meshes[fragment_id]}, fragments_dir / f"fragment_{fragment_id}_intact.obj")
-        write_multi_object_obj({fragment_id: displaced[fragment_id]}, fragments_dir / f"fragment_{fragment_id}_displaced.obj")
+    write_multi_object_obj(meshes, output_dir / "reduced-fragments.obj", decimals=3)
+    write_multi_object_obj(displaced, output_dir / "peripelvic-fracture-fragments.obj", decimals=3)
+    if save_fragment_files:
+        for fragment_id in sorted(meshes, key=int):
+            write_multi_object_obj({fragment_id: meshes[fragment_id]}, fragments_dir / f"fragment_{fragment_id}_intact.obj", decimals=3)
+            write_multi_object_obj({fragment_id: displaced[fragment_id]}, fragments_dir / f"fragment_{fragment_id}_displaced.obj", decimals=3)
+    elif not any(fragments_dir.iterdir()):
+        fragments_dir.rmdir()
     plan = [
         {"fragment_id": fragment_id, "transformation": np.linalg.inv(transforms[fragment_id]).tolist()}
         for fragment_id in sorted(meshes, key=int)
@@ -1460,7 +1572,7 @@ def generate_pelvis_case(
             "displaced_fragments_obj": "peripelvic-fracture-fragments.obj",
             "ground_truth_plan": "plan_pl_gt.json",
             "preview": preview_path.name if make_preview else None,
-            "individual_fragment_meshes": fragments_dir.name,
+            "individual_fragment_meshes": fragments_dir.name if save_fragment_files else None,
         },
     }
     (output_dir / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
@@ -1470,7 +1582,8 @@ def generate_pelvis_case(
 
 
 def _completed_pelvis_metadata(
-    output_dir: Path, seed: int, config: FractureConfig, pelvis_config: PelvisConfig, make_preview: bool
+    output_dir: Path, seed: int, config: FractureConfig, pelvis_config: PelvisConfig, make_preview: bool,
+    save_fragment_files: bool = False,
 ) -> dict[str, Any] | None:
     """Metadata of an earlier run of this case, if it is complete and made with the same settings."""
 
@@ -1482,11 +1595,14 @@ def _completed_pelvis_metadata(
             return None
         if (metadata["outputs"].get("preview") is not None) != make_preview:
             return None
+        if (metadata["outputs"].get("individual_fragment_meshes") is not None) != save_fragment_files:
+            return None
         fragment_ids = list(metadata["fragments"])
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
         return None
     needed = [output_dir / name for name in ("reduced-fragments.obj", "peripelvic-fracture-fragments.obj", "plan_pl_gt.json")]
-    needed += [output_dir / "fragments" / f"fragment_{fid}_{state}.obj" for fid in fragment_ids for state in ("intact", "displaced")]
+    if save_fragment_files:
+        needed += [output_dir / "fragments" / f"fragment_{fid}_{state}.obj" for fid in fragment_ids for state in ("intact", "displaced")]
     if make_preview:
         needed.append(output_dir / "preview.png")
     return metadata if all(_is_nonempty_file(path) for path in needed) else None
@@ -1504,6 +1620,7 @@ def generate_pelvis_batch(
     overwrite: bool = False,
     fail_fast: bool = False,
     progress_callback: Callable[[str], None] | None = None,
+    save_fragment_files: bool = False,
 ) -> dict[str, Any]:
     """Make one whole-pelvis case for every sample (works like generate_batch).
 
@@ -1545,7 +1662,9 @@ def generate_pelvis_batch(
         prefix = f"[{index}/{len(selected)}] {relative.as_posix()}"
         record: dict[str, Any] = {"input": relative.as_posix(), "output_directory": relative.as_posix(), "seed": case_seed}
 
-        done = None if overwrite else _completed_pelvis_metadata(output_dir, case_seed, config, pelvis_config, make_preview)
+        done = None if overwrite else _completed_pelvis_metadata(
+            output_dir, case_seed, config, pelvis_config, make_preview, save_fragment_files
+        )
         if done is not None:
             record.update({"status": "skipped", "n_fragments": int(done["n_fragments"])})
             if progress_callback is not None:
@@ -1557,6 +1676,7 @@ def generate_pelvis_batch(
                 metadata = generate_pelvis_case(
                     sample_dir, output_dir, seed=case_seed, config=config,
                     pelvis_config=pelvis_config, make_preview=make_preview,
+                    save_fragment_files=save_fragment_files,
                 )
             except Exception as exc:
                 record.update({"status": "failed", "error_type": type(exc).__name__, "error": str(exc)})
@@ -1621,9 +1741,19 @@ def build_argument_parser() -> argparse.ArgumentParser:
         help="how often to move the fragments again if they overlap at the start",
     )
     parser.add_argument(
+        "--clinical-displacements",
+        action="store_true",
+        help="draw every fragment's rotation and movement from the clinical PENGWIN cases",
+    )
+    parser.add_argument(
         "--pelvis",
         action="store_true",
         help="whole pelvis: input is the mask directory, one case = SA + LI + RI of one sample",
+    )
+    parser.add_argument(
+        "--fragment-files",
+        action="store_true",
+        help="whole pelvis only: also save one OBJ file per fragment in fragments/ (needs more disk space)",
     )
     parser.add_argument(
         "--pelvis-fragments",
@@ -1670,6 +1800,7 @@ def main(argv: list[str] | None = None) -> None:
         translation_max_mm=args.translation_mm[1],
         keep_largest_fixed=not args.move_all,
         max_displacement_attempts=args.max_displacement_attempts,
+        displacement_model="clinical" if args.clinical_displacements else "uniform",
     )
 
     if args.pelvis:
@@ -1687,6 +1818,7 @@ def main(argv: list[str] | None = None) -> None:
             overwrite=args.overwrite,
             fail_fast=args.fail_fast,
             progress_callback=print,
+            save_fragment_files=args.fragment_files,
         )
         counts = summary["summary"]
         print(
