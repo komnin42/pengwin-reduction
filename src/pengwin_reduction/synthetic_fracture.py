@@ -468,15 +468,24 @@ def sample_fragment_displacements(
     rng: np.random.Generator,
     config: FractureConfig,
     directions: Mapping[str, np.ndarray] | None = None,
+    anchor_id: str | None = None,
+    pivots: Mapping[str, np.ndarray] | None = None,
 ) -> tuple[dict[str, np.ndarray], dict[str, dict[str, Any]], str | None]:
     """Sample rigid intact-to-fractured transforms in world coordinates.
 
     By default every fragment is pushed outwards (away from the bone centre).
     ``directions`` can give another push direction per fragment, e.g. away from its
     neighbours (used when the outward push makes fragments overlap).
+    ``anchor_id`` fixes a given fragment instead of the largest one (for a whole
+    pelvis the anchor is the largest sacrum fragment, not the largest fragment).
+    ``pivots`` gives a point per fragment to rotate about (like a hinge) instead of
+    the fragment's own centre.
     """
 
-    anchor = max(voxel_counts, key=voxel_counts.get) if config.keep_largest_fixed else None
+    if anchor_id is not None:
+        anchor = anchor_id
+    else:
+        anchor = max(voxel_counts, key=voxel_counts.get) if config.keep_largest_fixed else None
     transforms: dict[str, np.ndarray] = {}
     details: dict[str, dict[str, Any]] = {}
 
@@ -509,8 +518,9 @@ def sample_fragment_displacements(
             translation = radial_distance * outward + tangential_distance * tangent
 
             transform[:3, :3] = rotation
-            # Rotate about the fragment centroid, then translate outwards.
-            transform[:3, 3] = center + translation - rotation @ center
+            # Rotate about the fragment centroid (or the given pivot), then translate outwards.
+            pivot = np.asarray(pivots[fragment_id], dtype=float) if pivots is not None and fragment_id in pivots else center
+            transform[:3, 3] = pivot + translation - rotation @ pivot
 
         transforms[fragment_id] = transform
         details[fragment_id] = {
@@ -649,6 +659,44 @@ def away_from_neighbour_directions(meshes: Mapping[str, Mesh], contact_mm: float
     return directions
 
 
+def contact_pivots(
+    meshes: Mapping[str, Mesh], anchor_id: str, contact_mm: float = 1.0
+) -> tuple[dict[str, np.ndarray], set[str]]:
+    """For every fragment, the point to rotate about: the middle of its contact area.
+
+    Used for a whole pelvis. Some pieces are very big (a whole ilium is ~20 cm), so
+    rotating them about their own centre swings the far end into the sacrum. Rotating
+    about the place where the piece touches its neighbour (like a hinge) is more
+    realistic and keeps the contact area close to where it was.
+    Contact with the fixed anchor is used first; else contact with any other piece.
+    Returns (pivot per fragment, the fragments that touch the anchor).
+    """
+
+    from scipy.spatial import cKDTree
+
+    trees = {fid: cKDTree(mesh.vertices) for fid, mesh in meshes.items()}
+
+    def contact_points(a: str, b: str) -> np.ndarray:
+        distance, _ = trees[b].query(meshes[a].vertices, distance_upper_bound=contact_mm)
+        return meshes[a].vertices[np.isfinite(distance)]
+
+    pivots = {}
+    touches_anchor = set()
+    for a in meshes:
+        if a == anchor_id:
+            continue
+        with_anchor = contact_points(a, anchor_id)
+        if len(with_anchor):
+            pivots[a] = with_anchor.mean(axis=0)
+            touches_anchor.add(a)
+            continue
+        with_any = [contact_points(a, b) for b in meshes if b != a]
+        with_any = [points for points in with_any if len(points)]
+        if with_any:
+            pivots[a] = np.vstack(with_any).mean(axis=0)
+    return pivots, touches_anchor
+
+
 def _attempt_plan(attempt: int, config: FractureConfig) -> tuple[float, bool]:
     """Max rotation and push direction for one try (see the three steps in FractureConfig).
 
@@ -661,6 +709,68 @@ def _attempt_plan(attempt: int, config: FractureConfig) -> tuple[float, bool]:
         return config.max_rotation_deg, True  # step 2
     shrink_steps = attempt - config.full_rotation_attempts - config.away_direction_attempts + 1
     return config.max_rotation_deg * config.retry_rotation_scale**shrink_steps, True  # step 3
+
+
+def _displace_without_overlap(
+    meshes: Mapping[str, Mesh],
+    voxel_counts: Mapping[str, int],
+    centroid_world: np.ndarray,
+    rng: np.random.Generator,
+    config: FractureConfig,
+    anchor_id: str | None = None,
+    pivots: Mapping[str, np.ndarray] | None = None,
+    away_directions: Mapping[str, np.ndarray] | None = None,
+) -> tuple[dict[str, np.ndarray], dict[str, dict[str, Any]], str | None, dict[str, Mesh], list[dict[str, Any]]]:
+    """Move the fragments so that none of them sticks into another one.
+
+    Returns (transforms, transform_details, anchor, displaced meshes, all tries).
+    Used for a single bone (generate_single_case) and for a whole pelvis
+    (generate_pelvis_case).
+    """
+
+    # Move the fragments away from their correct position (the "fracture").
+    # If some fragments stick into each other afterwards, we try again (see FractureConfig):
+    #   step 1: new random draw, same rotation (up to 12 deg), pushed away from the bone centre
+    #   step 2: same rotation, but each fragment pushed away from its neighbours
+    #   step 3: away from neighbours and a smaller rotation (9.6, 7.7, ... deg)
+    # We change as little as possible first, so the cases stay as realistic as possible.
+    # The first try uses the random numbers exactly as before, so cases without
+    # overlap stay exactly the same as in earlier runs.
+    # Push directions for steps 2 and 3: given by the caller, else computed when step 2 is reached.
+    displacement_attempts: list[dict[str, Any]] = []  # saved in metadata.json, to see what happened
+    for attempt in range(config.max_displacement_attempts):
+        max_rotation_deg, push_away = _attempt_plan(attempt, config)
+        if push_away and away_directions is None:
+            away_directions = away_from_neighbour_directions(meshes)
+        attempt_config = replace(config, max_rotation_deg=max_rotation_deg)
+        # Pick a random rotation and shift for every fragment (the biggest one stays fixed).
+        transforms, transform_details, anchor = sample_fragment_displacements(
+            meshes, voxel_counts, centroid_world, rng, attempt_config,
+            directions=away_directions if push_away else None,
+            anchor_id=anchor_id,
+            pivots=pivots,
+        )
+        displaced = _displaced_meshes(meshes, transforms)
+        # Do any fragments stick into each other now?
+        overlaps = find_start_overlaps(displaced, config)
+        displacement_attempts.append(
+            {
+                "max_rotation_deg": max_rotation_deg,
+                "direction": "away_from_neighbours" if push_away else "outward",
+                "overlaps": overlaps,
+            }
+        )
+        if not overlaps:
+            break  # no overlap -> keep this displacement
+    else:
+        # All tries had an overlap. The case fails; in a batch it is recorded as
+        # "failed" in batch_summary.json and the next case is processed.
+        raise RuntimeError(
+            f"Fragments still overlap at the start after {config.max_displacement_attempts} "
+            f"displacement attempts: {overlaps}. Try a different seed or a smaller rotation."
+        )
+
+    return transforms, transform_details, anchor, displaced, displacement_attempts
 
 
 def write_multi_object_obj(meshes: Mapping[str, Mesh], path: str | Path) -> None:
@@ -785,44 +895,10 @@ def generate_single_case(
     voxel_counts = {item["fragment_id"]: int(item["voxels"]) for item in validation["fragments"]}
     bone_centroid_world = voxel_to_world(np.argwhere(mask), affine).mean(axis=0)
     # Move the fragments away from their correct position (the "fracture").
-    # If some fragments stick into each other afterwards, we try again (see FractureConfig):
-    #   step 1: new random draw, same rotation (up to 12 deg), pushed away from the bone centre
-    #   step 2: same rotation, but each fragment pushed away from its neighbours
-    #   step 3: away from neighbours and a smaller rotation (9.6, 7.7, ... deg)
-    # We change as little as possible first, so the cases stay as realistic as possible.
-    # The first try uses the random numbers exactly as before, so cases without
-    # overlap stay exactly the same as in earlier runs.
-    away_directions = None  # only computed if step 2 is reached
-    displacement_attempts: list[dict[str, Any]] = []  # saved in metadata.json, to see what happened
-    for attempt in range(config.max_displacement_attempts):
-        max_rotation_deg, push_away = _attempt_plan(attempt, config)
-        if push_away and away_directions is None:
-            away_directions = away_from_neighbour_directions(meshes)
-        attempt_config = replace(config, max_rotation_deg=max_rotation_deg)
-        # Pick a random rotation and shift for every fragment (the biggest one stays fixed).
-        transforms, transform_details, anchor = sample_fragment_displacements(
-            meshes, voxel_counts, bone_centroid_world, rng, attempt_config,
-            directions=away_directions if push_away else None,
-        )
-        displaced = _displaced_meshes(meshes, transforms)
-        # Do any fragments stick into each other now?
-        overlaps = find_start_overlaps(displaced, config)
-        displacement_attempts.append(
-            {
-                "max_rotation_deg": max_rotation_deg,
-                "direction": "away_from_neighbours" if push_away else "outward",
-                "overlaps": overlaps,
-            }
-        )
-        if not overlaps:
-            break  # no overlap -> keep this displacement
-    else:
-        # All tries had an overlap. The case fails; in a batch it is recorded as
-        # "failed" in batch_summary.json and the next case is processed.
-        raise RuntimeError(
-            f"Fragments still overlap at the start after {config.max_displacement_attempts} "
-            f"displacement attempts: {overlaps}. Try a different seed or a smaller rotation."
-        )
+    # If they stick into each other afterwards, they are moved again (see _displace_without_overlap).
+    transforms, transform_details, anchor, displaced, displacement_attempts = _displace_without_overlap(
+        meshes, voxel_counts, bone_centroid_world, rng, config
+    )
 
     label_path = output_dir / "fracture_labels.nii.gz"
     reduced_obj_path = output_dir / "reduced-fragments.obj"
@@ -1154,6 +1230,351 @@ def generate_batch(
     return summary
 
 
+
+# ------------------------------------------------------------------ whole pelvis
+# A whole pelvis = the three bones of one sample (sacrum SA, left ilium LI, right
+# ilium RI) in one case. Each bone is cut with the same generator as above, then
+# all pieces are moved together. The README of the PENGWIN simulation data says the
+# bones of one sample can be combined; they are in the same world coordinates (mm).
+
+PELVIS_BONES = ("SA", "LI", "RI")
+# Fragment ids like in PENGWIN: 1-100 sacrum, 101-200 left ilium, 201-300 right ilium.
+PELVIS_ID_OFFSETS = {"SA": 0, "LI": 100, "RI": 200}
+
+
+@dataclass(frozen=True)
+class PelvisConfig:
+    """How many pieces a whole pelvis gets (the cutting itself uses FractureConfig)."""
+
+    min_fragments: int = 4           # pieces in the whole pelvis, at least
+    max_fragments: int = 8           # ... and at most
+    max_sacrum_fragments: int = 2    # the sacrum is hard to cut, so it gets 1-2 pieces
+    max_fragments_per_bone: int = 4  # each ilium gets 1-4 pieces
+
+    def __post_init__(self) -> None:
+        if not 3 <= self.min_fragments <= self.max_fragments:
+            raise ValueError("Expected 3 <= min_fragments <= max_fragments")
+        if not 1 <= self.max_sacrum_fragments <= self.max_fragments_per_bone:
+            raise ValueError("Expected 1 <= max_sacrum_fragments <= max_fragments_per_bone")
+        if self.max_fragments > self.max_sacrum_fragments + 2 * self.max_fragments_per_bone:
+            raise ValueError("max_fragments is more than the bones can give")
+
+
+def _split_bone(
+    mask: np.ndarray,
+    affine: np.ndarray,
+    wanted: int,
+    rng: np.random.Generator,
+    config: FractureConfig,
+) -> tuple[np.ndarray, list[dict[str, Any]], int]:
+    """Cut one bone into ``wanted`` pieces, or fewer if that is not possible.
+
+    Returns (labels, cuts, number of pieces). One piece = the bone stays intact.
+    """
+
+    for pieces in range(wanted, 1, -1):  # e.g. 4, 3, 2
+        bone_config = replace(config, n_fragments=None, min_fragments=2, max_fragments=max(pieces, 2))
+        try:
+            labels, cuts = split_mask_into_fragments(mask, affine, pieces, rng, bone_config)
+            return labels, cuts, pieces
+        except RuntimeError:
+            continue  # this bone can't be cut into so many pieces -> try one fewer
+    return mask.astype(np.uint8), [], 1  # intact
+
+
+def discover_pelvis_samples(input_root: str | Path) -> list[Path]:
+    """Sample folders below ``input_root`` that have a template for all three bones."""
+
+    input_root = Path(input_root).resolve()
+    if not input_root.is_dir():
+        raise NotADirectoryError(input_root)
+    samples = []
+    for folder in sorted(p for p in input_root.iterdir() if p.is_dir()):
+        if all(_find_template(folder / bone) is not None for bone in PELVIS_BONES):
+            samples.append(folder)
+    if not samples:
+        raise FileNotFoundError(f"No sample folder with SA, LI and RI templates found below {input_root}")
+    return samples
+
+
+def _find_template(bone_dir: Path) -> Path | None:
+    for name in ("template.nii.gz", "template.nii"):
+        if (bone_dir / name).is_file():
+            return bone_dir / name
+    return None
+
+
+def generate_pelvis_case(
+    sample_dir: str | Path,
+    output_dir: str | Path,
+    *,
+    seed: int = 42,
+    config: FractureConfig | None = None,
+    pelvis_config: PelvisConfig | None = None,
+    make_preview: bool = True,
+) -> dict[str, Any]:
+    """Make one whole-pelvis case from the SA, LI and RI templates of one sample."""
+
+    config = config or FractureConfig()
+    pelvis_config = pelvis_config or PelvisConfig()
+    sample_dir = Path(sample_dir).resolve()
+    output_dir = Path(output_dir).resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(seed)
+
+    # 1. How many pieces in total, and how many for the sacrum.
+    target = int(rng.integers(pelvis_config.min_fragments, pelvis_config.max_fragments + 1))
+    wanted = {"SA": int(rng.integers(1, pelvis_config.max_sacrum_fragments + 1))}
+
+    # 2. Cut the bones one after another. If a bone gets fewer pieces than planned,
+    #    the next bones get more (up to max_fragments_per_bone), so we stay near the target.
+    meshes: dict[str, Mesh] = {}
+    voxel_counts: dict[str, int] = {}
+    bone_of: dict[str, str] = {}
+    bones_info: dict[str, Any] = {}
+    all_voxels_world = []
+    for index, bone in enumerate(PELVIS_BONES):
+        if bone != "SA":
+            remaining = target - sum(info["n_fragments"] for info in bones_info.values())
+            bones_left = len(PELVIS_BONES) - index  # this bone and the ones after it
+            # Leave at least 1 piece for every later bone, take at most max_fragments_per_bone.
+            low = max(1, remaining - pelvis_config.max_fragments_per_bone * (bones_left - 1))
+            high = max(1, min(pelvis_config.max_fragments_per_bone, remaining - (bones_left - 1)))
+            wanted[bone] = int(rng.integers(min(low, high), high + 1))
+
+        template = _find_template(sample_dir / bone)
+        raw_mask, affine, header, input_info = load_nifti_mask(template)
+        mask, cleaning_info = clean_mask(raw_mask)
+        labels, cuts, pieces = _split_bone(mask, affine, wanted[bone], rng, config)
+        validation = validate_fragment_labels(labels, mask, pieces)
+        bone_meshes = labels_to_meshes(labels, affine)
+
+        # Give the pieces PENGWIN ids (SA 1.., LI 101.., RI 201..).
+        offset = PELVIS_ID_OFFSETS[bone]
+        ids = []
+        for local_id, mesh in bone_meshes.items():
+            fragment_id = str(offset + int(local_id))
+            meshes[fragment_id] = mesh
+            voxel_counts[fragment_id] = int(np.count_nonzero(labels == int(local_id)))
+            bone_of[fragment_id] = bone
+            ids.append(fragment_id)
+        _save_label_nifti(
+            np.where(labels > 0, labels.astype(np.int32) + offset, 0).astype(np.uint8),
+            affine, header, output_dir / f"fracture_labels_{bone}.nii.gz",
+        )
+        all_voxels_world.append(voxel_to_world(np.argwhere(mask), affine))
+        bones_info[bone] = {
+            "source_nifti": str(template),
+            "wanted_fragments": wanted[bone],
+            "n_fragments": pieces,
+            "fragment_ids": sorted(ids, key=int),
+            "cuts": cuts,
+            "validation": validation,
+            "input": {**input_info, **cleaning_info, "affine": affine.tolist()},
+        }
+
+    n_fragments = len(meshes)
+    if n_fragments < pelvis_config.min_fragments:
+        raise RuntimeError(
+            f"The pelvis has only {n_fragments} pieces (at least {pelvis_config.min_fragments} wanted): "
+            "the bones could not be cut into enough pieces."
+        )
+
+    # 3. Every mesh must be closed and clean.
+    topology = {fragment_id: mesh_topology(mesh) for fragment_id, mesh in meshes.items()}
+    invalid = [fid for fid, report in topology.items() if not report["watertight_edge_manifold"]]
+    if invalid:
+        raise RuntimeError(
+            "Marching Cubes produced a non-manifold surface for fragment(s) "
+            f"{', '.join(sorted(invalid, key=int))}. Try a different seed or less roughness."
+        )
+
+    # 4. The largest sacrum piece stays fixed (reference, like in the proposal).
+    sacrum_ids = bones_info["SA"]["fragment_ids"]
+    anchor_id = max(sacrum_ids, key=voxel_counts.get)
+    pelvis_centroid = np.vstack(all_voxels_world).mean(axis=0)
+
+    # 5. Move the other pieces, without overlaps (same steps as for one bone).
+    #    Each piece rotates about the place where it touches its neighbour (see contact_pivots).
+    pivots, _ = contact_pivots(meshes, anchor_id)
+    transforms, transform_details, anchor, displaced, displacement_attempts = _displace_without_overlap(
+        meshes, voxel_counts, pelvis_centroid, rng, config, anchor_id=anchor_id, pivots=pivots
+    )
+
+    # 6. Save everything (same files as for one bone, plus one label file per bone).
+    fragments_dir = output_dir / "fragments"
+    fragments_dir.mkdir(exist_ok=True)
+    for pattern in ("fragment_*_intact.obj", "fragment_*_displaced.obj"):
+        for stale_path in fragments_dir.glob(pattern):
+            stale_path.unlink()
+    preview_path = output_dir / "preview.png"
+    if not make_preview and preview_path.exists():
+        preview_path.unlink()
+
+    write_multi_object_obj(meshes, output_dir / "reduced-fragments.obj")
+    write_multi_object_obj(displaced, output_dir / "peripelvic-fracture-fragments.obj")
+    for fragment_id in sorted(meshes, key=int):
+        write_multi_object_obj({fragment_id: meshes[fragment_id]}, fragments_dir / f"fragment_{fragment_id}_intact.obj")
+        write_multi_object_obj({fragment_id: displaced[fragment_id]}, fragments_dir / f"fragment_{fragment_id}_displaced.obj")
+    plan = [
+        {"fragment_id": fragment_id, "transformation": np.linalg.inv(transforms[fragment_id]).tolist()}
+        for fragment_id in sorted(meshes, key=int)
+    ]
+    (output_dir / "plan_pl_gt.json").write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+
+    metadata: dict[str, Any] = {
+        "schema_version": 1,
+        "case_type": "whole_pelvis",
+        "source_sample": str(sample_dir),
+        "output_directory": str(output_dir),
+        "seed": int(seed),
+        "n_fragments": n_fragments,
+        "target_fragments": target,
+        "software_versions": _software_versions(),
+        "coordinate_system": "NIfTI world coordinates in millimetres",
+        "fragment_ids": "1-100 sacrum (SA), 101-200 left ilium (LI), 201-300 right ilium (RI)",
+        "transform_convention": (
+            "intact_to_fractured displaces a reduced fragment; "
+            "fractured_to_intact_ground_truth is its inverse and is written to plan_pl_gt.json"
+        ),
+        "config": asdict(config),
+        "pelvis_config": asdict(pelvis_config),
+        "bones": bones_info,
+        "validation": {"valid": True},
+        "anchor_fragment_id": anchor,
+        "displacement_attempts": displacement_attempts,
+        "fragments": {
+            fragment_id: {
+                "bone": bone_of[fragment_id],
+                "voxels": voxel_counts[fragment_id],
+                "mesh_vertices": int(len(meshes[fragment_id].vertices)),
+                "mesh_faces": int(len(meshes[fragment_id].faces)),
+                "mesh_topology": topology[fragment_id],
+                **transform_details[fragment_id],
+            }
+            for fragment_id in sorted(meshes, key=int)
+        },
+        "outputs": {
+            "fracture_labels": [f"fracture_labels_{bone}.nii.gz" for bone in PELVIS_BONES],
+            "intact_fragments_obj": "reduced-fragments.obj",
+            "displaced_fragments_obj": "peripelvic-fracture-fragments.obj",
+            "ground_truth_plan": "plan_pl_gt.json",
+            "preview": preview_path.name if make_preview else None,
+            "individual_fragment_meshes": fragments_dir.name,
+        },
+    }
+    (output_dir / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    if make_preview:
+        _save_preview(meshes, displaced, preview_path)
+    return metadata
+
+
+def _completed_pelvis_metadata(
+    output_dir: Path, seed: int, config: FractureConfig, pelvis_config: PelvisConfig, make_preview: bool
+) -> dict[str, Any] | None:
+    """Metadata of an earlier run of this case, if it is complete and made with the same settings."""
+
+    try:
+        metadata = json.loads((output_dir / "metadata.json").read_text(encoding="utf-8"))
+        if metadata.get("case_type") != "whole_pelvis" or metadata["seed"] != seed:
+            return None
+        if metadata["config"] != asdict(config) or metadata["pelvis_config"] != asdict(pelvis_config):
+            return None
+        if (metadata["outputs"].get("preview") is not None) != make_preview:
+            return None
+        fragment_ids = list(metadata["fragments"])
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return None
+    needed = [output_dir / name for name in ("reduced-fragments.obj", "peripelvic-fracture-fragments.obj", "plan_pl_gt.json")]
+    needed += [output_dir / "fragments" / f"fragment_{fid}_{state}.obj" for fid in fragment_ids for state in ("intact", "displaced")]
+    if make_preview:
+        needed.append(output_dir / "preview.png")
+    return metadata if all(_is_nonempty_file(path) for path in needed) else None
+
+
+def generate_pelvis_batch(
+    input_root: str | Path,
+    output_root: str | Path,
+    *,
+    master_seed: int = 42,
+    config: FractureConfig | None = None,
+    pelvis_config: PelvisConfig | None = None,
+    make_preview: bool = True,
+    limit: int | None = None,
+    overwrite: bool = False,
+    fail_fast: bool = False,
+    progress_callback: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Make one whole-pelvis case for every sample (works like generate_batch).
+
+    Output: output_root/<sample-id>/ and output_root/batch_summary.json.
+    """
+
+    if master_seed < 0:
+        raise ValueError("master_seed must be non-negative")
+    if limit is not None and limit < 1:
+        raise ValueError("limit must be positive")
+    input_root = Path(input_root).resolve()
+    output_root = Path(output_root).resolve()
+    config = config or FractureConfig()
+    pelvis_config = pelvis_config or PelvisConfig()
+    samples = discover_pelvis_samples(input_root)
+    selected = samples[:limit] if limit is not None else samples
+    output_root.mkdir(parents=True, exist_ok=True)
+    summary_path = output_root / BATCH_SUMMARY_FILENAME
+    summary: dict[str, Any] = {
+        "schema_version": 1,
+        "case_type": "whole_pelvis",
+        "input_root": str(input_root),
+        "output_root": str(output_root),
+        "master_seed": int(master_seed),
+        "config": asdict(config),
+        "pelvis_config": asdict(pelvis_config),
+        "make_preview": make_preview,
+        "discovered_inputs": len(samples),
+        "selected_inputs": len(selected),
+        "cases": [],
+    }
+    _write_batch_summary(summary, summary_path)
+
+    for index, sample_dir in enumerate(selected, start=1):
+        relative = sample_dir.relative_to(input_root)
+        output_dir = output_root / relative
+        # "pelvis/" in the seed text, so a pelvis gets other random numbers than its single bones.
+        case_seed = derive_case_seed(master_seed, Path("pelvis") / relative)
+        prefix = f"[{index}/{len(selected)}] {relative.as_posix()}"
+        record: dict[str, Any] = {"input": relative.as_posix(), "output_directory": relative.as_posix(), "seed": case_seed}
+
+        done = None if overwrite else _completed_pelvis_metadata(output_dir, case_seed, config, pelvis_config, make_preview)
+        if done is not None:
+            record.update({"status": "skipped", "n_fragments": int(done["n_fragments"])})
+            if progress_callback is not None:
+                progress_callback(f"{prefix} - already complete")
+        else:
+            if progress_callback is not None:
+                progress_callback(f"{prefix} - generating")
+            try:
+                metadata = generate_pelvis_case(
+                    sample_dir, output_dir, seed=case_seed, config=config,
+                    pelvis_config=pelvis_config, make_preview=make_preview,
+                )
+            except Exception as exc:
+                record.update({"status": "failed", "error_type": type(exc).__name__, "error": str(exc)})
+                if progress_callback is not None:
+                    progress_callback(f"{prefix} - FAILED: {exc}")
+                summary["cases"].append(record)
+                _write_batch_summary(summary, summary_path)
+                if fail_fast:
+                    raise
+                continue
+            record.update({"status": "created", "n_fragments": int(metadata["n_fragments"])})
+            if progress_callback is not None:
+                progress_callback(f"{prefix} - {metadata['n_fragments']} pieces")
+        summary["cases"].append(record)
+        _write_batch_summary(summary, summary_path)
+    return summary
+
+
 def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -1199,6 +1620,19 @@ def build_argument_parser() -> argparse.ArgumentParser:
         default=15,
         help="how often to move the fragments again if they overlap at the start",
     )
+    parser.add_argument(
+        "--pelvis",
+        action="store_true",
+        help="whole pelvis: input is the mask directory, one case = SA + LI + RI of one sample",
+    )
+    parser.add_argument(
+        "--pelvis-fragments",
+        type=int,
+        nargs=2,
+        metavar=("MIN", "MAX"),
+        default=(4, 8),
+        help="whole pelvis only: number of pieces (default: 4 8)",
+    )
     parser.add_argument("--move-all", action="store_true", help="also move the largest reference fragment")
     parser.add_argument("--no-preview", action="store_true", help="do not render preview.png")
     parser.add_argument("--limit", type=int, help="batch only: process the first N templates")
@@ -1237,6 +1671,30 @@ def main(argv: list[str] | None = None) -> None:
         keep_largest_fixed=not args.move_all,
         max_displacement_attempts=args.max_displacement_attempts,
     )
+
+    if args.pelvis:
+        if not args.input.is_dir():
+            parser.error("--pelvis needs the mask directory as input")
+        output = args.output or Path("results/synthetic_pelvis_batch")
+        summary = generate_pelvis_batch(
+            args.input,
+            output,
+            master_seed=args.seed,
+            config=config,
+            pelvis_config=PelvisConfig(min_fragments=args.pelvis_fragments[0], max_fragments=args.pelvis_fragments[1]),
+            make_preview=not args.no_preview,
+            limit=args.limit,
+            overwrite=args.overwrite,
+            fail_fast=args.fail_fast,
+            progress_callback=print,
+        )
+        counts = summary["summary"]
+        print(
+            f"Batch complete: {counts['created']} created, {counts['skipped']} skipped, "
+            f"{counts['failed']} failed"
+        )
+        print(f"Summary: {Path(summary['output_root']) / BATCH_SUMMARY_FILENAME}")
+        return
 
     if args.input.is_dir():
         output = args.output or Path("results/synthetic_batch")
