@@ -23,6 +23,8 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from pengwin_reduction.synthetic_fracture import (
     FractureConfig,
+    contact_pivots,
+    discover_pelvis_samples,
     away_from_neighbour_directions,
     Mesh,
     apply_transform,
@@ -31,7 +33,10 @@ from pengwin_reduction.synthetic_fracture import (
     discover_template_masks,
     find_start_overlaps,
     generate_batch,
+    generate_pelvis_batch,
+    generate_pelvis_case,
     generate_single_case,
+    PelvisConfig,
     labels_to_meshes,
     mesh_topology,
     sample_fragment_displacements,
@@ -484,6 +489,95 @@ class SyntheticFractureBatchTests(unittest.TestCase):
             ):
                 self.assertTrue((case_output / filename).is_file(), filename)
 
+
+@unittest.skipUnless(NIBABEL_AVAILABLE, "nibabel is not installed in the active environment")
+class WholePelvisTests(unittest.TestCase):
+    """Whole pelvis = SA + LI + RI of one sample in one case.
+
+    The fake sample has three egg-shaped bones. Like in the PENGWIN data, every bone has
+    its own voxel grid (different size and origin), but all are in the same world mm.
+    """
+
+    @staticmethod
+    def _make_sample(root: Path) -> Path:
+        import nibabel as nib
+
+        sample = root / "sample_1"
+        # (bone, centre of the egg in world mm). SA in the middle, LI left, RI right.
+        for bone, centre in (("SA", (0.0, 0.0, 0.0)), ("LI", (-45.0, 0.0, 5.0)), ("RI", (45.0, 0.0, 5.0))):
+            x, y, z = np.ogrid[-1:1:44j, -1:1:40j, -1:1:36j]
+            mask = (x * x / 0.9**2 + y * y / 0.7**2 + z * z / 0.6**2) < 1
+            affine = np.eye(4)
+            affine[:3, 3] = np.array(centre) - np.array([22.0, 20.0, 18.0])  # grid origin, 1 mm voxels
+            folder = sample / bone
+            folder.mkdir(parents=True)
+            nib.save(nib.Nifti1Image(mask.astype(np.uint8), affine), folder / "template.nii.gz")
+        return sample
+
+    def setUp(self):
+        self.config = FractureConfig(min_fragment_voxels=150, min_fragment_fraction=0.05, roughness_mm=1.0)
+
+    def test_pelvis_case(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            sample = self._make_sample(folder / "inputs")
+            metadata = generate_pelvis_case(sample, folder / "out", seed=3, config=self.config, make_preview=False)
+
+            # 4-8 pieces, ids in the PENGWIN ranges, and the bone saved for every piece.
+            ids = list(metadata["fragments"])
+            self.assertTrue(4 <= len(ids) <= 8)
+            for fid in ids:
+                bone = metadata["fragments"][fid]["bone"]
+                self.assertIn(int(fid), {"SA": range(1, 101), "LI": range(101, 201), "RI": range(201, 301)}[bone])
+            # The anchor is the largest sacrum piece and does not move.
+            anchor = metadata["anchor_fragment_id"]
+            self.assertEqual(metadata["fragments"][anchor]["bone"], "SA")
+            sa_ids = metadata["bones"]["SA"]["fragment_ids"]
+            self.assertEqual(anchor, max(sa_ids, key=lambda f: metadata["fragments"][f]["voxels"]))
+            plan = {e["fragment_id"]: np.array(e["transformation"]) for e in
+                    json.loads((folder / "out" / "plan_pl_gt.json").read_text())}
+            np.testing.assert_allclose(plan[anchor], np.eye(4))
+            self.assertEqual(set(plan), set(ids))
+            # No overlap in the accepted displacement.
+            self.assertEqual(metadata["displacement_attempts"][-1]["overlaps"], [])
+            # The fragment OBJ files can be read by the loader the rest of the project uses.
+            loaded = load_obj_fragments(folder / "out" / "peripelvic-fracture-fragments.obj")
+            self.assertEqual(set(loaded), set(ids))
+            for bone in ("SA", "LI", "RI"):
+                self.assertTrue((folder / "out" / f"fracture_labels_{bone}.nii.gz").is_file())
+
+    def test_pelvis_batch_and_resume(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            self._make_sample(folder / "inputs")
+            (folder / "inputs" / "not_a_sample").mkdir()  # no templates -> ignored
+            self.assertEqual([p.name for p in discover_pelvis_samples(folder / "inputs")], ["sample_1"])
+
+            summary = generate_pelvis_batch(folder / "inputs", folder / "outputs", config=self.config, make_preview=False)
+            self.assertEqual(summary["summary"]["created"], 1)
+            self.assertEqual(summary["cases"][0]["output_directory"], "sample_1")
+            # Second run: the case is complete -> skipped, not made again.
+            again = generate_pelvis_batch(folder / "inputs", folder / "outputs", config=self.config, make_preview=False)
+            self.assertEqual(again["summary"]["skipped"], 1)
+
+    def test_contact_pivots(self):
+        # Two 10 mm cubes side by side along x, touching at the face x = 11.5 mm.
+        # Cube 2 touches the fixed cube 1, so it rotates about the middle of that face.
+        box = np.zeros((14, 14, 14), dtype=bool)
+        box[2:12, 2:12, 2:12] = True
+        cube = labels_to_meshes(box.astype(np.uint8), np.eye(4))["1"]
+        meshes = {"1": cube, "2": Mesh(cube.vertices + [10.0, 0, 0], cube.faces)}
+        pivots, touches_anchor = contact_pivots(meshes, anchor_id="1")
+        self.assertEqual(touches_anchor, {"2"})
+        self.assertNotIn("1", pivots)  # the anchor does not move, so it needs no pivot
+        self.assertLess(abs(pivots["2"][0] - 11.5), 0.5)  # on (or right next to) the touching face
+        np.testing.assert_allclose(pivots["2"][1:], cube.vertices.mean(axis=0)[1:], atol=0.5)
+
+    def test_pelvis_config_checks(self):
+        with self.assertRaises(ValueError):
+            PelvisConfig(min_fragments=9, max_fragments=8)
+        with self.assertRaises(ValueError):
+            PelvisConfig(max_fragments=20)  # more than 2 + 4 + 4 pieces is not possible
 
 # Allows running this file directly: python tests/test_synthetic_fracture.py
 if __name__ == "__main__":
