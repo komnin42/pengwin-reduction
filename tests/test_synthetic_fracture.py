@@ -36,6 +36,7 @@ from pengwin_reduction.synthetic_fracture import (
     generate_pelvis_batch,
     generate_pelvis_case,
     generate_single_case,
+    load_clinical_displacements,
     PelvisConfig,
     labels_to_meshes,
     mesh_topology,
@@ -578,6 +579,44 @@ class WholePelvisTests(unittest.TestCase):
             PelvisConfig(min_fragments=9, max_fragments=8)
         with self.assertRaises(ValueError):
             PelvisConfig(max_fragments=20)  # more than 2 + 4 + 4 pieces is not possible
+
+class ClinicalDisplacementTests(unittest.TestCase):
+    """displacement_model="clinical": rotation and movement come from real clinical fragments."""
+
+    def test_table_is_shipped(self):
+        table = load_clinical_displacements()
+        self.assertEqual(table.shape[1], 2)  # (rotation_deg, movement_mm)
+        self.assertGreater(len(table), 100)
+        self.assertTrue((table >= 0).all())
+
+    def test_fragment_gets_clinical_rotation_and_movement(self):
+        # A table with one single pair: every moving fragment must rotate exactly 10 deg and
+        # its points must move 8 mm on average (the same "movement" as in the clinical statistics).
+        with tempfile.TemporaryDirectory() as folder:
+            table_file = Path(folder) / "table.json"
+            table_file.write_text(json.dumps({"fragments": [[10.0, 8.0]]}), encoding="utf-8")
+            config = FractureConfig(displacement_model="clinical", clinical_displacements_file=str(table_file))
+            box = np.zeros((24, 14, 14), dtype=bool)
+            box[2:12, 2:12, 2:12] = True
+            box[12:22, 2:12, 2:12] = True
+            labels = box.astype(np.uint8)
+            labels[12:22] *= 2
+            meshes = labels_to_meshes(labels, np.eye(4))
+            counts = {"1": 1000, "2": 999}  # fragment 1 is the anchor
+            centroid = np.vstack([m.vertices for m in meshes.values()]).mean(axis=0)
+            transforms, details, anchor = sample_fragment_displacements(
+                meshes, counts, centroid, np.random.default_rng(0), config
+            )
+            self.assertEqual(anchor, "1")
+            self.assertAlmostEqual(abs(details["2"]["rotation_deg"]), 10.0)
+            moved = apply_transform(transforms["2"], meshes["2"].vertices)
+            mean_movement = np.linalg.norm(moved - meshes["2"].vertices, axis=1).mean()
+            self.assertAlmostEqual(mean_movement, 8.0, delta=0.1)
+            self.assertEqual(details["2"]["clinical_sample"], {"rotation_deg": 10.0, "movement_mm": 8.0})
+
+    def test_unknown_model_is_refused(self):
+        with self.assertRaises(ValueError):
+            FractureConfig(displacement_model="random")
 
 # Allows running this file directly: python tests/test_synthetic_fracture.py
 if __name__ == "__main__":

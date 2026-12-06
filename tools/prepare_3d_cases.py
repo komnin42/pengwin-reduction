@@ -6,6 +6,9 @@ For every case it adds what the search needs and the generator does not save yet
   2. neighbour pairs: fragments that share a fracture face
   3. start overlap check: cases where fragments already stick into each other in the
      displaced (fractured) position are flagged, so we can leave them out
+  4. order check (with --order-check): does the order matter? Every order of moving the
+     fragments back in straight lines is tried (tools/clinic_dataset_analysis/order_matters.py).
+     Only cases where some orders work and some get stuck are picked.
 
 Vertex indices are the same in the intact and the displaced mesh (the displaced mesh is just
 the intact one moved), so the saved indices work for both.
@@ -13,6 +16,7 @@ the intact one moved), so the saved indices work for both.
 Usage:
     python tools/prepare_3d_cases.py results/synthetic_batch            # every successful case
     python tools/prepare_3d_cases.py results/synthetic_single_case      # one case folder
+    python tools/prepare_3d_cases.py results/synthetic_pelvis_batch --order-check   # pick cases where the order matters
 
 Writes into each case folder:
     fracture_faces.npz   arrays "<a>_<b>": vertex indices of fragment a that touch fragment b
@@ -34,7 +38,7 @@ from scipy.spatial import cKDTree
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 from tools.clinic_dataset_analysis.clinical_case_visualizer import load_obj_fragments, load_plan  
-from tools.clinic_dataset_analysis.order_matters import Frag, depths  
+from tools.clinic_dataset_analysis.order_matters import Frag, analyse_case, depths  
 
 
 # settings
@@ -140,8 +144,31 @@ def start_overlaps(displaced, overlap_mm=OVERLAP_MM, min_points=OVERLAP_POINTS):
 
 
 # all steps for one case
-def prepare_case(case_dir):
-    """Run steps 0-3 for one case and save the results into the case folder."""
+# ------------------------------------------------------------------ step 4: does the order matter?
+def order_check(case_dir, tol_mm=OVERLAP_MM):
+    """Does the order matter in this case? (uses order_matters.py)
+
+    Every moving fragment is moved in a straight line back to its correct position, in
+    every possible order. An order works if no fragment passes through another one on the
+    way (same 2 mm rule). The case is interesting for our search if SOME orders work and
+    some get stuck: then the order matters and a good order exists.
+    """
+    row = analyse_case(str(case_dir), [tol_mm], OVERLAP_POINTS, 20, 50000)[0]
+    return {
+        "moving_fragments": int(row["n_moving"]),
+        "orders_checked": int(row["orders_checked"]),
+        "orders_that_work": int(row["feasible_orders"]),
+        "share_that_works": float(row["feasible_share"]),
+        "largest_first_works": bool(row["largest_first_ok"]),
+        "smallest_first_works": bool(row["smallest_first_ok"]),
+        "largest_first_blocked": row["largest_first_blocked"],  # e.g. "103 blocked by 1 (not yet reduced)"
+        # some orders work, some don't -> the order matters and a good order exists
+        "order_matters": 0.0 < float(row["feasible_share"]) < 1.0,
+    }
+
+
+def prepare_case(case_dir, check_order=False):
+    """Run steps 0-3 (and step 4 if check_order) for one case and save the results."""
     case = load_case(case_dir)
     faces = fracture_faces(case["intact"])
     overlaps = start_overlaps(case["displaced"])
@@ -162,6 +189,9 @@ def prepare_case(case_dir):
         "start_overlaps": overlaps,                                # pairs that overlap at the start
         "usable": not overlaps,                                    # True if no overlap
     }
+    # Step 4 (only for usable cases, it takes a few seconds per case).
+    if check_order and info["usable"]:
+        info["order"] = order_check(case["dir"])
     (case["dir"] / "case_3d.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
     return info
 
@@ -193,6 +223,9 @@ def main():
     ap.add_argument("--n-tune", type=int, default=20)  # cases for tuning 
     ap.add_argument("--n-test", type=int, default=30)  # cases for testing
     ap.add_argument("--seed", type=int, default=0)     # makes the random split the same every time
+    # Step 4: only pick cases where the order matters (some orders work, some get stuck).
+    ap.add_argument("--order-check", action="store_true",
+                    help="only pick cases where the order matters and an order exists")
     a = ap.parse_args()
 
 
@@ -202,7 +235,7 @@ def main():
     # Case 1: the folder is a single case (no batch_summary.json) -> preparing it and stop.
     summary_path = a.path / "batch_summary.json"
     if not summary_path.exists():
-        info = prepare_case(a.path)
+        info = prepare_case(a.path, check_order=a.order_check)
         print(json.dumps(info, indent=2))
         return
 
@@ -219,14 +252,26 @@ def main():
 
 
     # Prepare every case and remember the usable ones (no overlap at the start).
-    usable = []
+    usable = []        # no overlap at the start
+    order_matters = [] # usable and the order matters (only with --order-check)
+    largest_first_stuck = 0
     for i, rel in enumerate(case_dirs, 1):
-        info = prepare_case(a.path / rel)
+        info = prepare_case(a.path / rel, check_order=a.order_check)
         status = "ok" if info["usable"] else f"overlap {info['start_overlaps']}"
+        if "order" in info:
+            o = info["order"]
+            status += (f", {o['orders_that_work']}/{o['orders_checked']} orders work"
+                       f"{', order matters' if o['order_matters'] else ''}"
+                       f"{', largest first gets stuck' if not o['largest_first_works'] else ''}")
+            if o["order_matters"]:
+                order_matters.append(rel)
+                largest_first_stuck += not o["largest_first_works"]
         print(f"[{i}/{len(case_dirs)}] {rel}: {len(info['fragments'])} fragments, "
               f"{len(info['neighbours'])} neighbour pairs, {status}", flush=True)
         if info["usable"]:
             usable.append(rel)
+    # The cases we pick from: with --order-check only the ones where the order matters.
+    pool = order_matters if a.order_check else usable
 
 
 
@@ -235,9 +280,12 @@ def main():
     # Shuffle the usable cases (always the same way because of the seed)
     # split them: first n_tune for tuning, the next n_test for testing.
     rng = np.random.default_rng(a.seed)
-    order = [usable[i] for i in rng.permutation(len(usable))]
+    order = [pool[i] for i in rng.permutation(len(pool))]
     split = {"tune": order[:a.n_tune], "test": order[a.n_tune:a.n_tune + a.n_test],
              "usable": len(usable), "checked": len(case_dirs)}
+    if a.order_check:
+        split["order_matters"] = len(order_matters)
+        split["largest_first_stuck"] = largest_first_stuck
     (a.path / "cases_3d.json").write_text(json.dumps(split, indent=2) + "\n", encoding="utf-8")
 
 
@@ -246,7 +294,10 @@ def main():
    
     print(f"\n{len(usable)} of {len(case_dirs)} cases usable; "
           f"tune {len(split['tune'])}, test {len(split['test'])} -> {a.path / 'cases_3d.json'}")
-    if len(usable) < a.n_tune + a.n_test:
+    if a.order_check:
+        print(f"order matters in {len(order_matters)} of {len(usable)} usable cases "
+              f"(largest first gets stuck in {largest_first_stuck} of them)")
+    if len(pool) < a.n_tune + a.n_test:
         print("Not enough usable cases yet: generate more with --limit.")
 
 
