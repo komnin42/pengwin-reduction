@@ -1,6 +1,6 @@
 """Compare the order search with brute force and simple strategies, with known final positions.
 
-    python tools/benchmarks/search_benchmark.py <cases> [--n 30]
+    python tools/benchmarks/search_benchmark.py <cases> [--n 30] [--with-astar]
 
 ``<cases>`` is a 2D puzzle run or a folder of 3D cases (simulated output of
 the 3D generator, or the clinical ``mesh`` folder). Collisions: more than
@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cases import find_cases
 from order_matters import Frag, apply, depths, load_obj, straight_path
+from pengwin_reduction.astar import astar
 from pengwin_reduction.icp import apply_transform
 from pengwin_reduction.puzzle2d.utils.collision import collision_table
 from pengwin_reduction.puzzle2d.utils.io import load_puzzle
@@ -112,6 +113,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("cases", type=Path, help="2D puzzle run or folder of 3D cases")
     parser.add_argument("--n", type=int, default=30, help="number of cases")
+    parser.add_argument("--with-astar", action="store_true",
+                        help="also compare A* and uniform-cost search on the same collision tables")
     parser.add_argument("--brute-force-max", type=int, default=8,
                         help="skip brute force above this many moving fragments")
     args = parser.parse_args(argv)
@@ -123,12 +126,19 @@ def main(argv=None):
     built = time.time() - start
     solved = dict(search=0, largest_first=0, smallest_first=0, greedy=0, exists=0, order_matters=0, random=0.0)
     expanded, orders = [], []
+    if args.with_astar:
+        solved["astar"] = 0
+        astar_expanded = []
     for c in cases:
         args_ = (c["moving"], c["fixed"], c["table"], c["ids"])
         order, n_expanded = ucs(*args_, c["cost"])
         expanded.append(n_expanded)
         orders.append(math.factorial(len(c["moving"])))
         solved["search"] += order is not None
+        if args.with_astar:
+            astar_order, astar_states = astar(*args_, c["cost"])
+            solved["astar"] += astar_order is not None
+            astar_expanded.append(astar_states)
         solved["largest_first"] += follow(sorted(c["moving"], key=c["size"].get, reverse=True), *args_[1:])
         solved["smallest_first"] += follow(sorted(c["moving"], key=c["size"].get), *args_[1:])
         solved["greedy"] += greedy(*args_, c["cost"])
@@ -147,6 +157,11 @@ def main(argv=None):
           f"random {solved['random']:.1f} expected")
     print(f"search effort: median {int(np.median(expanded))} states vs {int(np.median(orders))} orders "
           f"(max {max(expanded)} vs {max(orders)})")
+    if args.with_astar:
+        solved["ucs_expanded"] = sum(expanded)
+        solved["astar_expanded"] = sum(astar_expanded)
+        print(f"cases solved: A* {solved['astar']}/{n}, UCS {solved['search']}/{n}")
+        print(f"states popped (total): A* {solved['astar_expanded']}, UCS {solved['ucs_expanded']}")
     return solved
 
 
