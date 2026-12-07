@@ -1,4 +1,4 @@
-"""Tests for the synthetic fracture generator (src/pengwin_reduction/synthetic_fracture.py).
+"""Tests for the synthetic fracture generator (src/pengwin_reduction/case_generation_3d/).
 
 Run all tests with:  python -m pytest tests
 
@@ -21,13 +21,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT))
 
-from pengwin_reduction.synthetic_fracture import (
+from pengwin_reduction.case_generation_3d import (
     FractureConfig,
     contact_pivots,
     discover_pelvis_samples,
     away_from_neighbour_directions,
     Mesh,
-    apply_transform,
     clean_mask,
     derive_case_seed,
     discover_template_masks,
@@ -46,6 +45,7 @@ from pengwin_reduction.synthetic_fracture import (
     write_multi_object_obj,
 )
 from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
+from pengwin_reduction.point_geometry.point_transformer import apply_transform
 
 # Some tests need nibabel (to read/write NIfTI files). They are skipped if it is not installed.
 NIBABEL_AVAILABLE = importlib.util.find_spec("nibabel") is not None
@@ -343,7 +343,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
             config = FractureConfig(n_fragments=3)
 
             with mock.patch(
-                "pengwin_reduction.synthetic_fracture.generate_single_case",
+                "pengwin_reduction.case_generation_3d.batch_generator.generate_single_case",
                 side_effect=self._fake_generate_single_case,
             ) as generator:
                 summary = generate_batch(
@@ -367,7 +367,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
             self.assertTrue((output_root / "batch_summary.json").is_file())
 
             with mock.patch(
-                "pengwin_reduction.synthetic_fracture.generate_single_case",
+                "pengwin_reduction.case_generation_3d.batch_generator.generate_single_case",
                 side_effect=self._fake_generate_single_case,
             ) as generator:
                 resumed = generate_batch(
@@ -386,7 +386,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
             # make only this case again and skip the other.
             (output_root / "case_a/LI/reduced-fragments.obj").write_bytes(b"")
             with mock.patch(
-                "pengwin_reduction.synthetic_fracture.generate_single_case",
+                "pengwin_reduction.case_generation_3d.batch_generator.generate_single_case",
                 side_effect=self._fake_generate_single_case,
             ) as generator:
                 repaired = generate_batch(
@@ -403,7 +403,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
             self.assertEqual(repaired["summary"]["skipped"], 1)
 
             with mock.patch(
-                "pengwin_reduction.synthetic_fracture.generate_single_case",
+                "pengwin_reduction.case_generation_3d.batch_generator.generate_single_case",
                 side_effect=self._fake_generate_single_case,
             ) as generator:
                 generate_batch(
@@ -434,7 +434,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
                 return self._fake_generate_single_case(input_path, *args, **kwargs)
 
             with mock.patch(
-                "pengwin_reduction.synthetic_fracture.generate_single_case",
+                "pengwin_reduction.case_generation_3d.batch_generator.generate_single_case",
                 side_effect=generate_or_fail,
             ) as generator:
                 summary = generate_batch(

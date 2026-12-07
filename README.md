@@ -90,7 +90,7 @@ tens of gigabytes, so test with `--limit` before starting all cases.
 The same operation is available from Python or a notebook:
 
 ```python
-from pengwin_reduction.synthetic_fracture import generate_batch
+from pengwin_reduction.case_generation_3d import generate_batch
 
 summary = generate_batch(
     REPO_ROOT / "data/PENGWIN26_task3_simulation_fractures_train/mask",
