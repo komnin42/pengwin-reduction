@@ -2,7 +2,7 @@
 
 import matplotlib.pyplot as plt
 
-from .transforms import apply_transform
+from ..point_geometry.point_transformer import apply_transform
 
 
 def plot_puzzle(fragments, transforms, title=None, after_label="Reduced (ground truth)"):

@@ -29,7 +29,7 @@ from pengwin_reduction.collision_detection_2d.collision_table_builder import col
 from pengwin_reduction.collision_detection_3d.collision_table_builder import build_collision_tables
 from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment
 from pengwin_reduction.point_geometry.moving_fragment_checker import mean_movement, moving_fragments
-from pengwin_reduction.puzzle2d.utils.io import load_puzzle
+from pengwin_reduction.case_data_assembly.puzzle_reader import load_puzzle
 from pengwin_reduction.reduction_order_search.astar_order_searcher import astar
 from pengwin_reduction.reduction_order_search.baseline_orderer import greedy, size_order
 from pengwin_reduction.reduction_order_search.order_checker import follow, n_feasible

@@ -1,8 +1,6 @@
-"""Rigid transforms as homogeneous matrices acting on row-vector points."""
+"""2D rigid transforms as 3x3 homogeneous matrices acting on row-vector points."""
 
 import numpy as np
-
-from ...point_geometry.point_transformer import apply_transform  # noqa: F401  (imported from here by the puzzle code and notebooks)
 
 
 def rigid_transform(angle_deg, translation, center=(0.0, 0.0)):

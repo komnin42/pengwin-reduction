@@ -1,16 +1,10 @@
-"""Which reduction orders of a 2D puzzle are collision-free.
-
-An order is feasible if no move overlaps another fragment in that fragment's
-state at that moment (still fractured, or already reduced). The moves themselves
-are checked in ``collision_detection_2d``.
-"""
+"""Which reduction orders of a 2D puzzle are collision-free (a summary per puzzle)."""
 
 from shapely.geometry import Polygon
 
-# collision_table moved to collision_detection_2d; re-exported for the notebooks.
-from ...collision_detection_2d.collision_table_builder import collision_table  # noqa: F401
-from ...reduction_order_search.baseline_orderer import size_order
-from ...reduction_order_search.order_checker import follow, n_feasible
+from ..collision_detection_2d.collision_table_builder import collision_table
+from .baseline_orderer import size_order
+from .order_checker import follow, n_feasible
 
 
 def order_report(fragments, plan, steps=20, tol=1.0):

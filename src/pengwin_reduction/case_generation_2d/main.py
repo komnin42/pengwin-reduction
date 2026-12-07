@@ -1,7 +1,7 @@
 """Generate a run of 2D fracture puzzles at one of two levels of complexity.
 
-    python -m pengwin_reduction.puzzle2d simple --n 50 --faces
-    python -m pengwin_reduction.puzzle2d jagged --n 50 --fragments 3 4 --faces
+    python -m pengwin_reduction.case_generation_2d simple --n 50 --faces
+    python -m pengwin_reduction.case_generation_2d jagged --n 50 --fragments 3 4 --faces
 
 Levels:
     simple  random convex polygons cut along straight lines; the reduction
@@ -29,10 +29,11 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from pengwin_reduction.puzzle2d.utils.fracture import fracture_faces, make_puzzle
-from pengwin_reduction.puzzle2d.utils.io import make_run_dir, save_puzzle
-from pengwin_reduction.puzzle2d.utils.plot import plot_puzzle
-from pengwin_reduction.puzzle2d.utils.shapes import random_convex_polygon
+from .fracture_face_builder import fracture_faces
+from .outline_generator import random_convex_polygon
+from .puzzle_builder import make_puzzle
+from .puzzle_plotter import plot_puzzle
+from .puzzle_writer import make_run_dir, save_puzzle
 
 
 def parse_args(argv=None):
@@ -61,7 +62,7 @@ def parse_args(argv=None):
     common.add_argument("--faces", action="store_true", help="also save the ground-truth faces to align")
     common.add_argument("--no-preview", action="store_true", help="skip preview.png")
 
-    parser = argparse.ArgumentParser(prog="python -m pengwin_reduction.puzzle2d", description=__doc__,
+    parser = argparse.ArgumentParser(prog="python -m pengwin_reduction.case_generation_2d", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     levels = parser.add_subparsers(dest="level", required=True)
     levels.add_parser("simple", parents=[common], help="convex polygons, straight cuts")

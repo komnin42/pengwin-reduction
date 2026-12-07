@@ -8,7 +8,7 @@ from scipy.spatial import cKDTree
 
 from ..point_geometry.point_sampler import voxel_sample
 from ..point_geometry.point_transformer import apply_transform
-from ..puzzle2d.utils.io import load_puzzle
+from .puzzle_reader import load_puzzle
 from .mesh_reader import load_obj
 from .plan_reader import load_plan
 

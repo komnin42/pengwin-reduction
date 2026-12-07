@@ -3,7 +3,7 @@
 import numpy as np
 
 from ..point_geometry.point_transformer import apply_transform
-from ..puzzle2d.utils.transforms import rigid_transform, rotation_angle
+from ..point_geometry.rigid_transform_builder import rigid_transform, rotation_angle
 
 
 def straight_path(transform, center, steps=20):
