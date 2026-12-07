@@ -3,11 +3,11 @@
 from heapq import heappop, heappush
 from itertools import count
 
-from .search import allowed
+from .order_checker import allowed
 
 
 def astar(moving, fixed, table, fragment_ids, cost):
-    """Find a collision-free order using the same inputs as search.ucs.
+    """Find a collision-free order using the same inputs as order_searcher.ucs.
 
     Return the order (or None if no order is feasible) and the number of states
     popped from the queue, including the start and the goal if reached.

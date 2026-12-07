@@ -20,7 +20,7 @@ Usage (needs numpy and scipy):
 Outputs: a table per case and tolerance, a summary, order_matters.csv, and for each case one example
 of a blocked "largest first" order (which fragment gets blocked by which).
 """
-import argparse, csv, itertools, json, math, os, sys, time
+import argparse, csv, json, os, sys, time
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"))
@@ -29,6 +29,8 @@ from pengwin_reduction.case_data_assembly.plan_reader import load_plan  # noqa: 
 from pengwin_reduction.collision_detection_3d.collision_table_builder import build_collision_tables  # noqa: E402
 from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment  # noqa: E402
 from pengwin_reduction.point_geometry.moving_fragment_checker import moving_fragments  # noqa: E402
+from pengwin_reduction.reduction_order_search.baseline_orderer import size_order  # noqa: E402
+from pengwin_reduction.reduction_order_search.order_checker import first_block, follow, n_feasible  # noqa: E402
 
 
 # ------------------------------------------------------------------ per case
@@ -43,37 +45,22 @@ def analyse_case(case_dir, tols, min_points, steps, max_orders):
     moving = moving_fragments({k: f.sample_points for k, f in fr.items()}, gt)
     coll = build_collision_tables(fr, gt, moving, tols, min_points, steps)
 
-    size = lambda p: fr[p].size
+    fixed = [k for k in fr if k not in moving]
+    size = {k: f.size for k, f in fr.items()}
     rows = []
     for t in tols:
         c = coll[t]
-
-        def first_block(order):
-            done = set()
-            for p in order:
-                for r in fr:
-                    if r != p and c[(p, r)][1 if r in done else 0]:
-                        return p, r, ("reduced" if r in done else "not yet reduced")
-                done.add(p)
-            return None
-
-        n = len(moving)
-        total = math.factorial(n)
-        if total <= max_orders:
-            orders = itertools.permutations(moving)
-        else:
-            rng = np.random.default_rng(0)
-            orders = (tuple(rng.permutation(moving)) for _ in range(max_orders)); total = max_orders
-        feasible = sum(first_block(o) is None for o in orders)
-        largest = sorted(moving, key=size, reverse=True)
-        smallest = sorted(moving, key=size)
-        blk = first_block(largest)
+        feasible, total = n_feasible(moving, fixed, c, fr, max_orders)
+        largest = size_order(moving, size)
+        blk = first_block(largest, fixed, c, fr)
+        if blk is not None:  # r counts as reduced if it moved back before p
+            blk = (*blk, "reduced" if blk[1] in largest[:largest.index(blk[0])] else "not yet reduced")
         rows.append(dict(
-            case=os.path.basename(os.path.normpath(case_dir)), tol_mm=t, n_fragments=len(fr), n_moving=n,
+            case=os.path.basename(os.path.normpath(case_dir)), tol_mm=t, n_fragments=len(fr), n_moving=len(moving),
             colliding_pairs=sum(1 for v in c.values() if any(v)),
             order_dependent_pairs=sum(1 for (p, r), v in c.items() if r in moving and v[0] != v[1]),
             orders_checked=total, feasible_orders=feasible, feasible_share=round(feasible / total, 3),
-            largest_first_ok=blk is None, smallest_first_ok=first_block(smallest) is None,
+            largest_first_ok=blk is None, smallest_first_ok=follow(size_order(moving, size, largest_first=False), fixed, c, fr),
             largest_first_blocked=("" if blk is None else f"{blk[0]} blocked by {blk[1]} ({blk[2]})"),
         ))
     return rows

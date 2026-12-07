@@ -22,7 +22,6 @@ from shapely.geometry import Polygon
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from pengwin_reduction.astar import astar
 from pengwin_reduction.case_data_assembly.case_loader import find_cases
 from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
 from pengwin_reduction.case_data_assembly.plan_reader import load_plan
@@ -31,7 +30,10 @@ from pengwin_reduction.collision_detection_3d.collision_table_builder import bui
 from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment
 from pengwin_reduction.point_geometry.moving_fragment_checker import mean_movement, moving_fragments
 from pengwin_reduction.puzzle2d.utils.io import load_puzzle
-from pengwin_reduction.search import follow, greedy, n_feasible, ucs
+from pengwin_reduction.reduction_order_search.astar_order_searcher import astar
+from pengwin_reduction.reduction_order_search.baseline_orderer import greedy, size_order
+from pengwin_reduction.reduction_order_search.order_checker import follow, n_feasible
+from pengwin_reduction.reduction_order_search.order_searcher import ucs
 
 
 def puzzle_table(case):
@@ -120,8 +122,8 @@ def evaluate(cases, built, with_astar, brute_force_max):
             astar_order, astar_states = astar(*args_, c["cost"])
             solved["astar"] += astar_order is not None
             astar_expanded.append(astar_states)
-        solved["largest_first"] += follow(sorted(c["moving"], key=c["size"].get, reverse=True), *args_[1:])
-        solved["smallest_first"] += follow(sorted(c["moving"], key=c["size"].get), *args_[1:])
+        solved["largest_first"] += follow(size_order(c["moving"], c["size"]), *args_[1:])
+        solved["smallest_first"] += follow(size_order(c["moving"], c["size"], largest_first=False), *args_[1:])
         solved["greedy"] += greedy(*args_, c["cost"])
         if len(c["moving"]) <= brute_force_max:
             feasible, total = n_feasible(*args_)

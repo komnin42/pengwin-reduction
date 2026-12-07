@@ -8,9 +8,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "order_benchmark"))
 
-from pengwin_reduction.astar import astar
+from pengwin_reduction.reduction_order_search.astar_order_searcher import astar
 from pengwin_reduction.puzzle2d.utils.io import save_puzzle
-from pengwin_reduction.search import follow, n_feasible, ucs
+from pengwin_reduction.reduction_order_search.order_checker import follow, n_feasible
+from pengwin_reduction.reduction_order_search.order_searcher import ucs
 import order_benchmark_runner
 
 

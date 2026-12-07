@@ -5,40 +5,12 @@ state at that moment (still fractured, or already reduced). The moves themselves
 are checked in ``collision_detection_2d``.
 """
 
-from itertools import permutations
-from math import factorial
-
 from shapely.geometry import Polygon
 
 # collision_table moved to collision_detection_2d; re-exported for the notebooks.
 from ...collision_detection_2d.collision_table_builder import collision_table  # noqa: F401
-
-
-def first_block(order, table, fragment_ids):
-    """Find the first move of an order that collides.
-
-    Parameters
-    ----------
-    order : sequence of str
-        Moving fragment ids in reduction order.
-    table : dict of tuple to tuple of bool
-        Output of :func:`collision_table`.
-    fragment_ids : iterable of str
-        All fragment ids.
-
-    Returns
-    -------
-    tuple of str or None
-        ``(blocked fragment, blocking fragment)``, or None if the order is
-        feasible.
-    """
-    done = set()
-    for p in order:
-        for r in fragment_ids:
-            if r != p and table[p, r][int(r in done)]:
-                return p, r
-        done.add(p)
-    return None
+from ...reduction_order_search.baseline_orderer import size_order
+from ...reduction_order_search.order_checker import follow, n_feasible
 
 
 def order_report(fragments, plan, steps=20, tol=1.0):
@@ -62,12 +34,13 @@ def order_report(fragments, plan, steps=20, tol=1.0):
         largest-first and smallest-first are feasible.
     """
     moving, table = collision_table(fragments, plan, steps, tol)
-    n_feasible = sum(first_block(o, table, fragments) is None for o in permutations(moving))
-    by_size = sorted(moving, key=lambda k: Polygon(fragments[k]).area)
+    fixed = [k for k in fragments if k not in moving]
+    feasible, total = n_feasible(moving, fixed, table, fragments)
+    area = {k: Polygon(f).area for k, f in fragments.items()}
     return {
         "n_moving": len(moving),
-        "n_orders": factorial(len(moving)),
-        "n_feasible": n_feasible,
-        "largest_first_ok": first_block(by_size[::-1], table, fragments) is None,
-        "smallest_first_ok": first_block(by_size, table, fragments) is None,
+        "n_orders": total,
+        "n_feasible": feasible,
+        "largest_first_ok": follow(size_order(moving, area), fixed, table, fragments),
+        "smallest_first_ok": follow(size_order(moving, area, largest_first=False), fixed, table, fragments),
     }
