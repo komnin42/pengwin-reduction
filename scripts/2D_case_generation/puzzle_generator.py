@@ -1,4 +1,4 @@
-"""Generate a run of 2D fracture puzzles (same as ``python -m pengwin_reduction.case_generation_2d``).
+"""Generate a run of 2D fracture puzzles (see :mod:`pengwin_reduction.case_generation_2d.main`).
 
     python scripts/2D_case_generation/puzzle_generator.py jagged --n 50 --fragments 3 4 --faces
 """
