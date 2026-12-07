@@ -61,7 +61,12 @@ def show_open3d(frags, plan):
 
 
 if __name__ == "__main__":
-    obj_path, plan_path = sys.argv[1], sys.argv[2]
+    # No argparse here: the arguments are read from sys.argv directly, so print the usage
+    # from the module docstring when they are missing or --help is asked for.
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    if len(args) < 2 or {"-h", "--help"} & set(sys.argv):
+        sys.exit(__doc__)
+    obj_path, plan_path = args[0], args[1]
     frags, plan = load_obj(obj_path), load_plan(plan_path)
     for fid, (V, F) in frags.items():
         T = plan.get(fid, np.eye(4))

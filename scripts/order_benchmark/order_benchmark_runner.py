@@ -107,6 +107,8 @@ def evaluate(cases, built, with_astar, brute_force_max):
     dict
         Number of cases solved by each method, and how many have an order.
     """
+    if not cases:
+        raise ValueError("no cases with moving fragments to benchmark (wrong folder?)")
     solved = dict(search=0, largest_first=0, smallest_first=0, greedy=0, exists=0, order_matters=0, random=0.0)
     expanded, orders = [], []
     if with_astar:
