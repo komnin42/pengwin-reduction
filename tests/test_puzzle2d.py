@@ -9,7 +9,9 @@ from shapely.ops import unary_union
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from pengwin_reduction.puzzle2d.utils.collision import collides, order_report, straight_path
+from pengwin_reduction.collision_detection_2d.move_collision_checker import collides
+from pengwin_reduction.collision_detection_2d.path_interpolator import straight_path
+from pengwin_reduction.puzzle2d.utils.collision import order_report
 from pengwin_reduction.puzzle2d.utils.fracture import (
     contact_labels,
     fracture_faces,

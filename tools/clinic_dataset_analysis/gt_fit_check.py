@@ -7,9 +7,8 @@ Usage: python3 gt_fit_check.py <mesh_root> --cases 002 003 ...   (or --n 20)
 """
 import argparse, json, os, sys
 import numpy as np
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"))
-from order_matters import Frag, depths
+from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment, penetration_depths
 from pengwin_reduction.point_geometry.point_transformer import apply_transform
 from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
 from pengwin_reduction.case_data_assembly.plan_reader import load_plan
@@ -21,10 +20,10 @@ cases = a.cases or sorted(os.listdir(a.mesh_root))[:a.n]
 allpairs = []
 for cid in cases:
     d = os.path.join(a.mesh_root, cid)
-    fr = {k: Frag(k, V, F) for k, (V, F) in load_obj(os.path.join(d, "peripelvic-fracture-fragments.obj")).items()}
+    fr = {k: PreparedFragment(k, V, F) for k, (V, F) in load_obj(os.path.join(d, "peripelvic-fracture-fragments.obj")).items()}
     gt = load_plan(os.path.join(d, "plan_pl_gt.json"))
     G = {k: gt.get(k, np.eye(4)) for k in fr}
-    W = {k: apply_transform(G[k], fr[k].V) for k in fr}
+    W = {k: apply_transform(G[k], fr[k].vertices) for k in fr}
     trees = {k: cKDTree(W[k]) for k in fr}
     for p in fr:
         for r in fr:
@@ -33,8 +32,8 @@ for cid in cases:
             contact = np.isfinite(dist)
             if contact.sum() < 30: continue
             # overlap: p's sample points (in r's input frame) inside r, and vice versa
-            Pp = apply_transform(np.linalg.inv(G[r]) @ G[p], fr[p].pts); Pr = apply_transform(np.linalg.inv(G[p]) @ G[r], fr[r].pts)
-            dp, dr = depths(Pp, fr[r]), depths(Pr, fr[p])
+            Pp = apply_transform(np.linalg.inv(G[r]) @ G[p], fr[p].sample_points); Pr = apply_transform(np.linalg.inv(G[p]) @ G[r], fr[r].sample_points)
+            dp, dr = penetration_depths(Pp, fr[r]), penetration_depths(Pr, fr[p])
             row = dict(case=cid, pair=f"{p}-{r}", contact_pts=int(contact.sum()),
                        gap_median=float(np.median(dist[contact])), within1=float((dist[contact] < 1).mean()), within2=float((dist[contact] < 2).mean()),
                        inside1=int((dp > 1).sum() + (dr > 1).sum()), inside2=int((dp > 2).sum() + (dr > 2).sum()), inside3=int((dp > 3).sum() + (dr > 3).sum()),

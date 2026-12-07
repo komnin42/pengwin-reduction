@@ -22,46 +22,13 @@ of a blocked "largest first" order (which fragment gets blocked by which).
 """
 import argparse, csv, itertools, json, math, os, sys, time
 import numpy as np
-from scipy.spatial import cKDTree
-from scipy.spatial.transform import Rotation as Rot, Slerp
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"))
-from pengwin_reduction.point_geometry.point_transformer import apply_transform  # noqa: E402
-from pengwin_reduction.point_geometry.normal_estimator import vertex_normals  # noqa: E402
-from pengwin_reduction.point_geometry.point_sampler import voxel_sample  # noqa: E402
 from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
 from pengwin_reduction.case_data_assembly.plan_reader import load_plan  # noqa: E402
-
-
-# ------------------------------------------------------------------ geometry
-class Frag:
-    def __init__(self, fid, V, F):
-        self.id, self.V, self.size = fid, V, len(V)
-        self.N = vertex_normals(V, F)
-        self.tree = cKDTree(V)
-        self.pts = voxel_sample(V, 3.0)  # points used for collision checks
-
-
-def depths(P, frag):
-    """Signed depth of each point of P inside frag (positive = inside), 0 if far away."""
-    d, i = frag.tree.query(P, distance_upper_bound=20.0)
-    out = np.zeros(len(P))
-    ok = np.isfinite(d)
-    out[ok] = -np.einsum("ij,ij->i", P[ok] - frag.V[i[ok]], frag.N[i[ok]])
-    return out
-
-
-def straight_path(G, center, steps):
-    R1 = G[:3, :3]
-    c1 = R1 @ center + G[:3, 3]
-    sl = Slerp([0, 1], Rot.from_matrix([np.eye(3), R1]))
-    poses = []
-    for t in np.linspace(0, 1, steps + 1):
-        R = sl([t]).as_matrix()[0]
-        c = (1 - t) * center + t * c1
-        T = np.eye(4); T[:3, :3] = R; T[:3, 3] = c - R @ center
-        poses.append(T)
-    return poses
+from pengwin_reduction.collision_detection_3d.collision_table_builder import build_collision_tables  # noqa: E402
+from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment  # noqa: E402
+from pengwin_reduction.point_geometry.moving_fragment_checker import moving_fragments  # noqa: E402
 
 
 # ------------------------------------------------------------------ per case
@@ -69,44 +36,12 @@ def analyse_case(case_dir, tols, min_points, steps, max_orders):
     # Generated cases have two OBJ files (intact and displaced): use the displaced one.
     objs = sorted(f for f in os.listdir(case_dir) if f.endswith(".obj"))
     obj = "peripelvic-fracture-fragments.obj" if "peripelvic-fracture-fragments.obj" in objs else objs[0]
-    fr = {k: Frag(k, V, F) for k, (V, F) in load_obj(os.path.join(case_dir, obj)).items()}
+    fr = {k: PreparedFragment(k, V, F) for k, (V, F) in load_obj(os.path.join(case_dir, obj)).items()}
     gt = load_plan(os.path.join(case_dir, "plan_pl_gt.json"))
+    gt = {k: gt.get(k, np.eye(4)) for k in fr}
 
-    moving = []
-    for k, f in fr.items():
-        G = gt.get(k, np.eye(4))
-        mv = np.linalg.norm(apply_transform(G, f.pts) - f.pts, axis=1).mean()
-        ang = math.degrees(math.acos(np.clip((np.trace(G[:3, :3]) - 1) / 2, -1, 1)))
-        if mv > 1 or ang > 1:
-            moving.append(k)
-    paths = {p: straight_path(gt[p], fr[p].pts.mean(0), steps) for p in moving}
-
-    # depth profile of p's points inside r along p's path, for r fractured (state 0) and reduced (state 1)
-    # -> per tolerance: does it collide?
-    coll = {t: {} for t in tols}
-    for p in moving:
-        for r in fr:
-            if r == p:
-                continue
-            states = [np.eye(4)] + ([gt[r]] if r in moving else [])
-            res = []
-            for Xr in states:
-                inv = np.linalg.inv(Xr)
-                D1 = np.array([depths(apply_transform(inv @ T, fr[p].pts), fr[r]) for T in paths[p]])   # p's points inside r
-                D2 = np.array([depths(apply_transform(np.linalg.inv(T) @ Xr, fr[r].pts), fr[p]) for T in paths[p]])  # r's points inside p
-                res.append((D1, D2))
-            for t in tols:
-                flags = []
-                for D1, D2 in res:  # collision if EITHER direction goes deeper than before
-                    hit = False
-                    for D in (D1, D2):
-                        counts = (D > t).sum(axis=1)
-                        base = max(counts[0], counts[-1])
-                        hit = hit or bool(counts[1:-1].max() >= base + min_points)
-                    flags.append(hit)
-                if len(flags) == 1:
-                    flags.append(flags[0])  # r never moves: same in both states
-                coll[t][(p, r)] = tuple(flags)  # (collides while r fractured, collides once r reduced)
+    moving = moving_fragments({k: f.sample_points for k, f in fr.items()}, gt)
+    coll = build_collision_tables(fr, gt, moving, tols, min_points, steps)
 
     size = lambda p: fr[p].size
     rows = []

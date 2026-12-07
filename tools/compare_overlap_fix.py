@@ -24,7 +24,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
-from tools.clinic_dataset_analysis.order_matters import Frag, depths  # noqa: E402
+from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment  # noqa: E402
+from pengwin_reduction.collision_detection_3d.start_overlap_checker import overlapping_points  # noqa: E402
 
 OVERLAP_MM = 2.0  # same allowance as in the proposal and in prepare_3d_cases.py
 
@@ -35,16 +36,8 @@ def overlap_points(case_dir):
     Returns (fragments, inside): fragments = {id: sample points}, inside = {id: True/False per point}.
     """
     displaced = load_obj(Path(case_dir) / "peripelvic-fracture-fragments.obj")
-    frags = {fid: Frag(fid, V, F) for fid, (V, F) in displaced.items()}
-    inside = {}
-    for a in frags:
-        # A point of a is "inside" if it is deeper than OVERLAP_MM in any other fragment.
-        flags = np.zeros(len(frags[a].pts), dtype=bool)
-        for b in frags:
-            if a != b:
-                flags |= depths(frags[a].pts, frags[b]) > OVERLAP_MM
-        inside[a] = flags
-    return {fid: f.pts for fid, f in frags.items()}, inside
+    frags = {fid: PreparedFragment(fid, V, F) for fid, (V, F) in displaced.items()}
+    return {fid: f.sample_points for fid, f in frags.items()}, overlapping_points(frags, OVERLAP_MM)
 
 
 def draw(ax, case_dir, title):

@@ -5,7 +5,7 @@
 ``<cases>`` is a 2D puzzle run or a folder of 3D cases (simulated output of
 the 3D generator, or the clinical ``mesh`` folder). Collisions: more than
 1 mm^2 of extra overlap in 2D, more than 2 mm of extra penetration depth in
-3D (the same rule as ``order_matters.py``), along straight-line moves.
+3D (``collision_detection_2d`` / ``collision_detection_3d``), along straight-line moves.
 """
 
 import argparse
@@ -21,12 +21,13 @@ from shapely.geometry import Polygon
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cases import find_cases
-from order_matters import Frag, depths, straight_path
 from pengwin_reduction.astar import astar
-from pengwin_reduction.point_geometry.point_transformer import apply_transform
 from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
 from pengwin_reduction.case_data_assembly.plan_reader import load_plan
-from pengwin_reduction.puzzle2d.utils.collision import collision_table
+from pengwin_reduction.collision_detection_2d.collision_table_builder import collision_table
+from pengwin_reduction.collision_detection_3d.collision_table_builder import build_collision_tables
+from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment
+from pengwin_reduction.point_geometry.moving_fragment_checker import mean_movement, moving_fragments
 from pengwin_reduction.puzzle2d.utils.io import load_puzzle
 from pengwin_reduction.search import follow, greedy, n_feasible, ucs
 
@@ -47,7 +48,7 @@ def puzzle_table(case):
     """
     fragments, plan, _ = load_puzzle(case)
     moving, table = collision_table(fragments, plan)
-    cost = {k: float(np.linalg.norm(apply_transform(plan[k], f) - f, axis=1).mean()) for k, f in fragments.items()}
+    cost = {k: mean_movement(plan[k], f) for k, f in fragments.items()}
     return dict(moving=moving, fixed=[k for k in fragments if k not in moving], table=table, ids=list(fragments),
                 cost=cost, size={k: Polygon(f).area for k, f in fragments.items()})
 
@@ -72,31 +73,14 @@ def mesh_table(case, tol=2.0, min_points=3, steps=20):
         ``moving``, ``fixed``, ``table``, ``ids``, ``cost`` (mean travel of a
         fragment's points, mm) and ``size`` (vertex count).
     """
-    fr = {k: Frag(k, V, F) for k, (V, F) in load_obj(case / "peripelvic-fracture-fragments.obj").items()}
+    fr = {k: PreparedFragment(k, V, F) for k, (V, F) in load_obj(case / "peripelvic-fracture-fragments.obj").items()}
     gt = load_plan(case / "plan_pl_gt.json")
     gt = {k: gt.get(k, np.eye(4)) for k in fr}
-    cost = {k: float(np.linalg.norm(apply_transform(gt[k], f.pts) - f.pts, axis=1).mean()) for k, f in fr.items()}
-    angle = {k: math.degrees(math.acos(np.clip((np.trace(gt[k][:3, :3]) - 1) / 2, -1, 1))) for k in fr}
-    moving = [k for k in fr if cost[k] > 1 or angle[k] > 1]
-    table = {}
-    for p in moving:
-        path = straight_path(gt[p], fr[p].pts.mean(0), steps)
-        for r in fr:
-            if r == p:
-                continue
-            flags = []
-            for Xr in [np.eye(4)] + ([gt[r]] if r in moving else []):
-                inv = np.linalg.inv(Xr)
-                p_in_r = np.array([depths(apply_transform(inv @ T, fr[p].pts), fr[r]) for T in path])
-                r_in_p = np.array([depths(apply_transform(np.linalg.inv(T) @ Xr, fr[r].pts), fr[p]) for T in path])
-                hit = False
-                for D in (p_in_r, r_in_p):
-                    counts = (D > tol).sum(axis=1)
-                    hit = hit or bool(counts[1:-1].max() >= max(counts[0], counts[-1]) + min_points)
-                flags.append(hit)
-            table[p, r] = (flags[0], flags[-1])
+    points = {k: f.sample_points for k, f in fr.items()}
+    moving = moving_fragments(points, gt)
+    table = build_collision_tables(fr, gt, moving, [tol], min_points, steps)[tol]
     return dict(moving=moving, fixed=[k for k in fr if k not in moving], table=table, ids=list(fr),
-                cost=cost, size={k: f.size for k, f in fr.items()})
+                cost={k: mean_movement(gt[k], p) for k, p in points.items()}, size={k: f.size for k, f in fr.items()})
 
 
 def main(argv=None):

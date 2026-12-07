@@ -35,8 +35,8 @@ from scipy.spatial.transform import Rotation
 from skimage.measure import marching_cubes
 
 from .point_geometry.point_transformer import apply_transform
-from .point_geometry.normal_estimator import vertex_normals
-from .point_geometry.point_sampler import voxel_sample
+from .collision_detection_3d.penetration_depth_estimator import PreparedFragment
+from .collision_detection_3d.start_overlap_checker import overlapping_pairs
 
 
 # Face connectivity is intentionally stricter than 26-connectivity. Two voxel
@@ -637,51 +637,14 @@ def sample_fragment_displacements(
 def find_start_overlaps(meshes: Mapping[str, Mesh], config: FractureConfig) -> list[dict[str, Any]]:
     """Find pairs of fragments that stick into each other.
 
-    Same rule as tools/clinic_dataset_analysis/order_matters.py and tools/prepare_3d_cases.py: a pair overlaps
-    if at least ``overlap_min_points`` points are deeper than ``overlap_tolerance_mm``
-    inside the other fragment (2 mm and 3 points by default, like in our proposal).
+    A pair overlaps if at least ``overlap_min_points`` sample points are deeper than
+    ``overlap_tolerance_mm`` inside the other fragment (2 mm and 3 points by default,
+    like in our proposal).
 
     Returns a list like [{"pair": ["2", "3"], "points_inside": 15}], empty if all is fine.
     """
-
-    from scipy.spatial import cKDTree  # fast way to find the closest point
-
-    # Prepare every fragment once:
-    #   search tree (to find its closest vertex fast), its vertices, its outward normals,
-    #   and a few sample points (one per 3 mm) that we test against the other fragments.
-    prepared = {}
-    for fragment_id, mesh in meshes.items():
-        prepared[fragment_id] = (
-            cKDTree(mesh.vertices),
-            mesh.vertices,
-            vertex_normals(mesh.vertices, mesh.faces),
-            voxel_sample(mesh.vertices, 3.0),
-        )
-
-    def points_inside(points: np.ndarray, other_id: str) -> int:
-        """How many of these points lie deeper than the allowed depth inside fragment other_id."""
-        tree, vertices, normals, _ = prepared[other_id]
-        # Closest vertex of the other fragment for every point. Points further away than
-        # 20 mm can't be inside, so they get distance "inf" and are skipped.
-        distance, nearest = tree.query(points, distance_upper_bound=20.0)
-        close = np.isfinite(distance)
-        # Depth = how far the point lies behind the surface, measured along the outward normal.
-        # Positive = inside the other fragment, negative = outside.
-        depth = -np.einsum(
-            "ij,ij->i", points[close] - vertices[nearest[close]], normals[nearest[close]]
-        )
-        return int((depth > config.overlap_tolerance_mm).sum())
-
-    overlaps = []
-    ids = sorted(meshes, key=int)
-    # Every pair only once: (1,2), (1,3), (2,3), ...
-    for i, first in enumerate(ids):
-        for second in ids[i + 1:]:
-            # Check both directions: points of first inside second, and points of second inside first.
-            inside = points_inside(prepared[first][3], second) + points_inside(prepared[second][3], first)
-            if inside >= config.overlap_min_points:
-                overlaps.append({"pair": [first, second], "points_inside": inside})
-    return overlaps
+    fragments = {fid: PreparedFragment(fid, mesh.vertices, mesh.faces) for fid, mesh in meshes.items()}
+    return overlapping_pairs(fragments, config.overlap_tolerance_mm, config.overlap_min_points)
 
 
 def away_from_neighbour_directions(meshes: Mapping[str, Mesh], contact_mm: float = 1.0) -> dict[str, np.ndarray]:

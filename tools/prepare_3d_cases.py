@@ -40,7 +40,9 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
 from pengwin_reduction.case_data_assembly.plan_reader import load_plan  # noqa: E402
-from tools.clinic_dataset_analysis.order_matters import Frag, analyse_case, depths  
+from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment  # noqa: E402
+from pengwin_reduction.collision_detection_3d.start_overlap_checker import overlapping_pairs  # noqa: E402
+from tools.clinic_dataset_analysis.order_matters import analyse_case  # noqa: E402
 
 
 # settings
@@ -124,25 +126,8 @@ def start_overlaps(displaced, overlap_mm=OVERLAP_MM, min_points=OVERLAP_POINTS):
     Such cases are not realistic (real bone pieces can't be inside each other),
     so we leave them out (proposal, section 4).
     """
-    # Prepare every fragment for the depth check (reused from order_matters.py).
-    frags = {fid: Frag(fid, V, F) for fid, (V, F) in displaced.items()}
-    bad = []
-    ids = sorted(frags, key=int)
-
-    # Every pair only once: (1,2), (1,3), (2,3), ...
-    for i, a in enumerate(ids):
-        for b in ids[i + 1:]:
-            # Count points of a that are more than overlap_mm inside b, and the other way round.
-            inside = (depths(frags[a].pts, frags[b]) > overlap_mm).sum() + \
-                     (depths(frags[b].pts, frags[a]) > overlap_mm).sum()
-            # Enough points inside -> this pair overlaps.
-            if inside >= min_points:
-                bad.append({"pair": [a, b], "points_inside": int(inside)})
-    return bad
-
-
-
-
+    frags = {fid: PreparedFragment(fid, V, F) for fid, (V, F) in displaced.items()}
+    return overlapping_pairs(frags, overlap_mm, min_points)
 
 
 # all steps for one case

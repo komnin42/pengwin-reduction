@@ -4,8 +4,7 @@ All functions work on a collision table, so they are the same for 2D puzzles
 and 3D meshes: ``table[p, r]`` is ``(collides while r is still fractured,
 collides once r is reduced)`` for a moving fragment ``p`` and any other
 fragment ``r``. 2D tables come from
-``pengwin_reduction.puzzle2d.utils.collision.collision_table``; 3D tables from
-``tools/benchmarks/search_benchmark.py``.
+``collision_detection_2d``, 3D tables from ``collision_detection_3d``.
 
 Whether p can move depends only on which fragments are already back, not on
 the order they came back in, so the search state is the set of reduced
