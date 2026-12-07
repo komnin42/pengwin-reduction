@@ -26,7 +26,7 @@ visualization = [
 ]
 
 [project.scripts]
-pengwin-fracture = "pengwin_reduction.case_generation_3d.command_line_runner:main"
+pengwin-fracture = "pengwin_reduction.case_generation_3d.main:main"
 
 [build-system]
 requires = ["setuptools>=61"]

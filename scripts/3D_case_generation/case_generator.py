@@ -10,7 +10,7 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from pengwin_reduction.case_generation_3d.command_line_runner import main
+from pengwin_reduction.case_generation_3d.main import main
 
 
 if __name__ == "__main__":
