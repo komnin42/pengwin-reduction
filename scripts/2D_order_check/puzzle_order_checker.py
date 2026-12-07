@@ -1,4 +1,4 @@
-"""Count collision-free reduction orders of 2D puzzles (2D version of order_matters.py)."""
+"""Count collision-free reduction orders of 2D puzzles (2D version of clinical_order_checker.py)."""
 
 import argparse
 from pathlib import Path

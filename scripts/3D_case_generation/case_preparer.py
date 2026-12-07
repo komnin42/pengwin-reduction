@@ -1,5 +1,5 @@
 """
-Turn the synthetic fracture cases (from generate_synthetic_fracture.py) into ready 3D test cases for ICP and the search.
+Turn the synthetic fracture cases (from case_generator.py) into ready 3D test cases for ICP and the search.
 For every case it adds what the search needs and the generator does not save yet:
   1. fracture faces: which vertices of each fragment lie on the break, and which fragment
      they fit against (found on the intact meshes, where the pieces still touch)
@@ -7,16 +7,16 @@ For every case it adds what the search needs and the generator does not save yet
   3. start overlap check: cases where fragments already stick into each other in the
      displaced (fractured) position are flagged, so we can leave them out
   4. order check (with --order-check): does the order matter? Every order of moving the
-     fragments back in straight lines is tried (tools/clinic_dataset_analysis/order_matters.py).
+     fragments back in straight lines is tried (scripts/3D_clinical_analysis/clinical_order_checker.py).
      Only cases where some orders work and some get stuck are picked.
 
 Vertex indices are the same in the intact and the displaced mesh (the displaced mesh is just
 the intact one moved), so the saved indices work for both.
 
 Usage:
-    python tools/prepare_3d_cases.py results/synthetic_batch            # every successful case
-    python tools/prepare_3d_cases.py results/synthetic_single_case      # one case folder
-    python tools/prepare_3d_cases.py results/synthetic_pelvis_batch --order-check   # pick cases where the order matters
+    python scripts/3D_case_generation/case_preparer.py results/synthetic_batch            # every successful case
+    python scripts/3D_case_generation/case_preparer.py results/synthetic_single_case      # one case folder
+    python scripts/3D_case_generation/case_preparer.py results/synthetic_pelvis_batch --order-check   # pick cases where the order matters
 
 Writes into each case folder:
     fracture_faces.npz   arrays "<a>_<b>": vertex indices of fragment a that touch fragment b
@@ -35,14 +35,14 @@ from scipy.spatial import cKDTree
 
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT))
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "scripts" / "3D_clinical_analysis"))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
 from pengwin_reduction.case_data_assembly.plan_reader import load_plan  # noqa: E402
 from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment  # noqa: E402
 from pengwin_reduction.collision_detection_3d.start_overlap_checker import overlapping_pairs  # noqa: E402
-from tools.clinic_dataset_analysis.order_matters import analyse_case  # noqa: E402
+from clinical_order_checker import analyse_case  # noqa: E402
 
 
 # settings
@@ -52,7 +52,7 @@ CONTACT_MM = 1.0         # a point is on the fracture face if the other fragment
 MIN_CONTACT_POINTS = 30  # two fragments only count as neighbours if they share at least this many points
                          # (a few touching points at a corner are not a real fracture face)
 OVERLAP_MM = 2.0         # same allowance as in our proposal (m = 2 mm)
-OVERLAP_POINTS = 3       # same rule as order_matters.py: at least 3 points deeper than 2 mm = overlap
+OVERLAP_POINTS = 3       # same rule as clinical_order_checker.py: at least 3 points deeper than 2 mm = overlap
 
 
 
@@ -133,7 +133,7 @@ def start_overlaps(displaced, overlap_mm=OVERLAP_MM, min_points=OVERLAP_POINTS):
 # all steps for one case
 # ------------------------------------------------------------------ step 4: does the order matter?
 def order_check(case_dir, tol_mm=OVERLAP_MM):
-    """Does the order matter in this case? (uses order_matters.py)
+    """Does the order matter in this case? (uses clinical_order_checker.py)
 
     Every moving fragment is moved in a straight line back to its correct position, in
     every possible order. An order works if no fragment passes through another one on the

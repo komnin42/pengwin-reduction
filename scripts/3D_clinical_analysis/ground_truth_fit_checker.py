@@ -3,7 +3,7 @@ Applies every transform from plan_pl_gt.json and reports, per pair of touching f
   - overlap: points of one fragment inside the other (deeper than 1 / 2 / 3 mm), and max depth
   - fit: on the contact surface (points within 5 mm of the other fragment), the median gap and the
     share of points within 1 mm / 2 mm.
-Usage: python3 gt_fit_check.py <mesh_root> --cases 002 003 ...   (or --n 20)
+Usage: python3 ground_truth_fit_checker.py <mesh_root> --cases 002 003 ...   (or --n 20)
 """
 import argparse, json, os, sys
 import numpy as np

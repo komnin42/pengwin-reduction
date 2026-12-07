@@ -13,15 +13,21 @@ conda activate pengwin
 
 Download the PENGWIN 2026 Task 3 data into `data/` (see [`data/README.md`](data/README.md)). The data is not part of this repo.
 
-## Tools
+## Scripts
 
 | Script | What it does | Run |
 |---|---|---|
-| `tools/clinic_dataset_analysis/clinical_case_visualizer.py` | Shows one case before and after applying the ground-truth plan (PNG, or interactive with `--open3d`) | `python tools/clinic_dataset_analysis/clinical_case_visualizer.py <case>/peripelvic-fracture-fragments.obj <case>/plan_pl_gt.json --open3d` |
-| `tools/clinic_dataset_analysis/pengwin_dataset_stats.py` | Per case and fragment: how many fragments move, and by how much (rotation, mm). Writes CSVs and histograms | `python tools/clinic_dataset_analysis/pengwin_dataset_stats.py clinical=data/PENGWIN26_task3_clinical_fractures_train/mesh` |
-| `tools/clinic_dataset_analysis/order_matters.py` | Moves every fragment along a straight path to its ground-truth position, tries every order and counts collisions (both directions). Shows whether the order matters and where "largest first" gets stuck | `python tools/clinic_dataset_analysis/order_matters.py data/PENGWIN26_task3_clinical_fractures_train/mesh --n 170` |
-| `tools/clinic_dataset_analysis/gt_fit_check.py` | Gaps and overlaps between touching fragments in the ground-truth reduction (the basis for the 2 mm collision allowance) | `python tools/clinic_dataset_analysis/gt_fit_check.py data/PENGWIN26_task3_clinical_fractures_train/mesh --n 20` |
-| `tools/3d_synthetic_data/generate_synthetic_fracture.py` | Splits one NIfTI mask, or every template below a directory, into 3–5 connected fragments and exports exact ground truth | `python tools/3d_synthetic_data/generate_synthetic_fracture.py <file-or-directory> --seed 42` |
+| `scripts/3D_clinical_analysis/clinical_case_plotter.py` | Shows one case before and after applying the ground-truth plan (PNG, or interactive with `--open3d`) | `python scripts/3D_clinical_analysis/clinical_case_plotter.py <case>/peripelvic-fracture-fragments.obj <case>/plan_pl_gt.json --open3d` |
+| `scripts/3D_clinical_analysis/clinical_dataset_summarizer.py` | Per case and fragment: how many fragments move, and by how much (rotation, mm). Writes CSVs and histograms | `python scripts/3D_clinical_analysis/clinical_dataset_summarizer.py clinical=data/PENGWIN26_task3_clinical_fractures_train/mesh` |
+| `scripts/3D_clinical_analysis/clinical_order_checker.py` | Moves every fragment along a straight path to its ground-truth position, tries every order and counts collisions (both directions). Shows whether the order matters and where "largest first" gets stuck | `python scripts/3D_clinical_analysis/clinical_order_checker.py data/PENGWIN26_task3_clinical_fractures_train/mesh --n 170` |
+| `scripts/3D_clinical_analysis/ground_truth_fit_checker.py` | Gaps and overlaps between touching fragments in the ground-truth reduction (the basis for the 2 mm collision allowance) | `python scripts/3D_clinical_analysis/ground_truth_fit_checker.py data/PENGWIN26_task3_clinical_fractures_train/mesh --n 20` |
+| `scripts/3D_case_generation/case_generator.py` | Splits one NIfTI mask, or every template below a directory, into 3–5 connected fragments and exports exact ground truth | `python scripts/3D_case_generation/case_generator.py <file-or-directory> --seed 42` |
+| `scripts/3D_case_generation/case_preparer.py` | Adds fracture faces and the start-overlap check to generated cases; `--order-check` keeps cases where the order matters; writes the tune/test split | `python scripts/3D_case_generation/case_preparer.py results/synthetic_pelvis_batch --order-check` |
+| `scripts/3D_case_generation/overlap_fix_plotter.py` | Pictures of sample points that stick into another fragment, old vs. new generator | `python scripts/3D_case_generation/overlap_fix_plotter.py <old-batch> <new-batch> --find 3` |
+| `scripts/2D_case_generation/puzzle_generator.py` | Generates 2D puzzles (`simple` or `jagged`) | `python scripts/2D_case_generation/puzzle_generator.py jagged --n 50 --fragments 3 4 --faces` |
+| `scripts/2D_case_generation/puzzle_plotter.py` | Shows one 2D puzzle and its reduction | `python scripts/2D_case_generation/puzzle_plotter.py <puzzle>` |
+| `scripts/2D_order_check/puzzle_order_checker.py` | Counts collision-free reduction orders of 2D puzzles | `python scripts/2D_order_check/puzzle_order_checker.py <puzzle-run>` |
+| `scripts/order_benchmark/order_benchmark_runner.py` | Order search (UCS / A*) vs. largest first, smallest first, greedy and random, on 2D or 3D cases | `python scripts/order_benchmark/order_benchmark_runner.py <cases> --n 30 --with-astar --tol 1 2 3` |
 
 ## Synthetic fracture: one case
 
@@ -34,7 +40,7 @@ set `BATCH_LIMIT` there for a smaller trial.
 The same pipeline can be run without Jupyter:
 
 ```bash
-python tools/3d_synthetic_data/generate_synthetic_fracture.py \
+python scripts/3D_case_generation/case_generator.py \
   data/PENGWIN26_task3_simulation_fractures_train/mask/1.3.6.1.4.1.9328.50.4.0001/LI/template.nii.gz \
   --output results/synthetic_single_case \
   --fragments 4 \
@@ -61,7 +67,7 @@ Pass the simulation `mask` directory instead of one file to process every
 intact `template.nii.gz` below it:
 
 ```bash
-python tools/3d_synthetic_data/generate_synthetic_fracture.py \
+python scripts/3D_case_generation/case_generator.py \
   data/PENGWIN26_task3_simulation_fractures_train/mask \
   --output results/synthetic_batch \
   --seed 42

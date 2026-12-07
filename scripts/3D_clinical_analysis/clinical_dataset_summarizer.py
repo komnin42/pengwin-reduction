@@ -1,7 +1,7 @@
 """How much do fragments actually move in PENGWIN 2026 Task 3? Compare several dataset folders.
 
 Usage (one or more folders, optionally labelled with name=path):
-    python3 pengwin_dataset_stats.py \
+    python3 clinical_dataset_summarizer.py \
         clinical=PENGWIN26_task3_clinical_fractures_train/mesh \
         simulated=PENGWIN26_task3_simulated_fractures_train/mesh
 

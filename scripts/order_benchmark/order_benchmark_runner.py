@@ -1,6 +1,6 @@
 """Compare the order search with brute force and simple strategies, with known final positions.
 
-    python tools/benchmarks/search_benchmark.py <cases> [--n 30] [--with-astar] [--tol 1 2 3]
+    python scripts/order_benchmark/order_benchmark_runner.py <cases> [--n 30] [--with-astar] [--tol 1 2 3]
 
 ``<cases>`` is a 2D puzzle run or a folder of 3D cases (simulated output of
 the 3D generator, or the clinical ``mesh`` folder). Collisions: more than
@@ -20,10 +20,10 @@ import time
 import numpy as np
 from shapely.geometry import Polygon
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from cases import find_cases
 from pengwin_reduction.astar import astar
+from pengwin_reduction.case_data_assembly.case_loader import find_cases
 from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
 from pengwin_reduction.case_data_assembly.plan_reader import load_plan
 from pengwin_reduction.collision_detection_2d.collision_table_builder import collision_table

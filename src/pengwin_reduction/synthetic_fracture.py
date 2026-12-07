@@ -85,7 +85,7 @@ class FractureConfig:
     away_direction_attempts: int = 5     # step 2 tries
     retry_rotation_scale: float = 0.8    # step 3: max rotation x 0.8 each try (12 -> 9.6 -> 7.7 deg ...)
     overlap_tolerance_mm: float = 2.0    # deeper than this inside the other fragment = overlap (proposal: 2 mm)
-    overlap_min_points: int = 3          # at least this many such points (same rule as order_matters.py)
+    overlap_min_points: int = 3          # at least this many such points (same rule as collision_detection_3d)
 
     def __post_init__(self) -> None:
         if not 2 <= self.min_fragments <= self.max_fragments:
@@ -479,7 +479,7 @@ def load_clinical_displacements(path: str | None = None) -> np.ndarray:
     """(rotation_deg, movement_mm) of every moving fragment in the clinical PENGWIN cases.
 
     One row per fragment, 811 rows for the 170 training cases. Made with
-    tools/clinic_dataset_analysis/pengwin_dataset_stats.py.
+    scripts/3D_clinical_analysis/clinical_dataset_summarizer.py.
     """
 
     data = json.loads(Path(path or CLINICAL_DISPLACEMENTS_FILE).read_text(encoding="utf-8"))

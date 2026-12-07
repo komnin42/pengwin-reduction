@@ -2,20 +2,15 @@
 
 import json
 from pathlib import Path
-import sys
 
 import numpy as np
 from scipy.spatial import cKDTree
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO_ROOT / "src"), str(REPO_ROOT / "tools/clinic_dataset_analysis")]
-
-from pengwin_reduction.point_geometry.point_transformer import apply_transform
-
-from pengwin_reduction.point_geometry.point_sampler import voxel_sample
-from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
-from pengwin_reduction.case_data_assembly.plan_reader import load_plan
-from pengwin_reduction.puzzle2d.utils.io import load_puzzle
+from ..point_geometry.point_sampler import voxel_sample
+from ..point_geometry.point_transformer import apply_transform
+from ..puzzle2d.utils.io import load_puzzle
+from .mesh_reader import load_obj
+from .plan_reader import load_plan
 
 
 def find_cases(root):

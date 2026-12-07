@@ -6,12 +6,12 @@ Shows the same case twice, side by side:
 Points that are more than 2 mm inside another fragment are drawn in red.
 
 Usage:
-    python tools/compare_overlap_fix.py results/synthetic_batch_old/<case-id>/RI \
+    python scripts/3D_case_generation/overlap_fix_plotter.py results/synthetic_batch_old/<case-id>/RI \
                                         results/synthetic_batch/<case-id>/RI \
                                         --out overlap_example.png
 
     # or let it find examples itself (cases that overlapped before and are fixed now):
-    python tools/compare_overlap_fix.py results/synthetic_batch_old results/synthetic_batch --find 3
+    python scripts/3D_case_generation/overlap_fix_plotter.py results/synthetic_batch_old results/synthetic_batch --find 3
 """
 import argparse
 import json
@@ -20,14 +20,13 @@ import sys
 
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT))
+REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
 from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment  # noqa: E402
 from pengwin_reduction.collision_detection_3d.start_overlap_checker import overlapping_points  # noqa: E402
 
-OVERLAP_MM = 2.0  # same allowance as in the proposal and in prepare_3d_cases.py
+OVERLAP_MM = 2.0  # same allowance as in the proposal and in case_preparer.py
 
 
 def overlap_points(case_dir):
@@ -89,7 +88,7 @@ def compare(old_case, new_case, out_png):
 def find_examples(old_root, new_root, n):
     """Cases that had an overlap with the old generator and are usable now (biggest overlaps first).
 
-    Needs case_3d.json in both folders, so run prepare_3d_cases.py on both batches first.
+    Needs case_3d.json in both folders, so run case_preparer.py on both batches first.
     """
     found = []
     for old_info in Path(old_root).glob("**/case_3d.json"):
@@ -118,7 +117,7 @@ def main():
     if a.find:
         cases = find_examples(a.old, a.new, a.find)
         if not cases:
-            print("No fixed cases found. Did you run prepare_3d_cases.py on both batch folders?")
+            print("No fixed cases found. Did you run case_preparer.py on both batch folders?")
         for i, case in enumerate(cases, 1):
             compare(a.old / case, a.new / case, f"overlap_example_{i}.png")
     else:

@@ -16,7 +16,7 @@ from unittest import mock
 
 import numpy as np
 
-# Let Python find the code in src/ and tools/ without installing the project.
+# Let Python find the code in src/ and scripts/ without installing the project.
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT))
@@ -152,7 +152,7 @@ class SyntheticFractureTests(unittest.TestCase):
         np.testing.assert_allclose(directions["2"], [1, 0, 0], atol=1e-6)
 
     # Saving: the OBJ files written by the generator must be readable by load_obj
-    # (tools/clinic_dataset_analysis/clinical_case_visualizer.py), the loader the rest of the project uses.
+    # (scripts/3D_clinical_analysis/clinical_case_plotter.py), the loader the rest of the project uses.
     def test_obj_is_compatible_with_existing_loader(self):
         # Two tiny meshes, one triangle each.
         meshes = {

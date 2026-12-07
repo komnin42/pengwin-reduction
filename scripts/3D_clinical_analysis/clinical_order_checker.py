@@ -14,8 +14,8 @@ For each case:
      An order is feasible if no move collides with the other fragments in their state at that moment.
 
 Usage (needs numpy and scipy):
-    python3 order_matters.py PENGWIN26_task3_clinical_fractures_train/mesh --n 30
-    python3 order_matters.py PENGWIN26_task3_clinical_fractures_train/mesh --cases 002 003 021 --tol 2 3 5
+    python3 clinical_order_checker.py PENGWIN26_task3_clinical_fractures_train/mesh --n 30
+    python3 clinical_order_checker.py PENGWIN26_task3_clinical_fractures_train/mesh --cases 002 003 021 --tol 2 3 5
 
 Outputs: a table per case and tolerance, a summary, order_matters.csv, and for each case one example
 of a blocked "largest first" order (which fragment gets blocked by which).
