@@ -37,3 +37,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 pengwin_reduction = ["case_generation_3d/*.json"]
+
+[tool.pytest.ini_options]
+# Tests import this checkout's src/, even if the package is installed from somewhere else.
+pythonpath = ["src"]

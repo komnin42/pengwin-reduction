@@ -9,17 +9,12 @@ from dataclasses import asdict
 from pathlib import Path
 import importlib.util
 import json
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
 import numpy as np
 
-# Let Python find the code in src/ and scripts/ without installing the project.
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "src"))
-sys.path.insert(0, str(REPO_ROOT))
 
 from pengwin_reduction.case_generation_3d import (
     FractureConfig,

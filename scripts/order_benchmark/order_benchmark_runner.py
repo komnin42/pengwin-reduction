@@ -20,7 +20,6 @@ import time
 import numpy as np
 from shapely.geometry import Polygon
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from pengwin_reduction.case_data_assembly.case_loader import find_cases
 from pengwin_reduction.case_data_assembly.mesh_reader import load_obj

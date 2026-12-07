@@ -16,15 +16,12 @@ Usage:
 import argparse
 import json
 from pathlib import Path
-import sys
 
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "src"))
-from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
-from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment  # noqa: E402
-from pengwin_reduction.collision_detection_3d.start_overlap_checker import overlapping_points  # noqa: E402
+from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
+from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment
+from pengwin_reduction.collision_detection_3d.start_overlap_checker import overlapping_points
 
 OVERLAP_MM = 2.0  # same allowance as in the proposal and in case_preparer.py
 
@@ -83,8 +80,6 @@ def compare(old_case, new_case, out_png):
     print("saved", out_png)
 
 
-
-
 def find_examples(old_root, new_root, n):
     """Cases that had an overlap with the old generator and are usable now (biggest overlaps first).
 
@@ -101,9 +96,6 @@ def find_examples(old_root, new_root, n):
             worst = max(o["points_inside"] for o in old["start_overlaps"])
             found.append((worst, case))
     return [case for _, case in sorted(found, reverse=True)[:n]]
-
-
-
 
 
 def main():

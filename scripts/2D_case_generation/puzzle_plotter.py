@@ -6,8 +6,6 @@ import sys
 
 import matplotlib.pyplot as plt
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from pengwin_reduction.case_data_assembly.puzzle_reader import load_puzzle
 from pengwin_reduction.case_generation_2d.puzzle_plotter import plot_puzzle

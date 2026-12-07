@@ -11,6 +11,8 @@ conda env create -f environment.yml
 conda activate pengwin
 ```
 
+The environment installs `src/pengwin_reduction` in editable mode; the scripts and notebooks import it from there (without conda: `pip install -e .`).
+
 Download the PENGWIN 2026 Task 3 data into `data/` (see [`data/README.md`](data/README.md)). The data is not part of this repo.
 
 ## Scripts

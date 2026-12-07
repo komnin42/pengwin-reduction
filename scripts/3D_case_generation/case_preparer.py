@@ -28,21 +28,16 @@ and, for a batch, results/.../cases_3d.json with the usable cases split into tun
 import argparse
 import json
 from pathlib import Path
-import sys
 
 import numpy as np
 from scipy.spatial import cKDTree 
 
 
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "scripts" / "3D_clinical_analysis"))
-sys.path.insert(0, str(REPO_ROOT / "src"))
-from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
-from pengwin_reduction.case_data_assembly.plan_reader import load_plan  # noqa: E402
-from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment  # noqa: E402
-from pengwin_reduction.collision_detection_3d.start_overlap_checker import overlapping_pairs  # noqa: E402
-from clinical_order_checker import analyse_case  # noqa: E402
+from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
+from pengwin_reduction.case_data_assembly.plan_reader import load_plan
+from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment
+from pengwin_reduction.collision_detection_3d.start_overlap_checker import overlapping_pairs
+from pengwin_reduction.reduction_order_search.case_order_summarizer import analyse_case
 
 
 # settings
@@ -53,8 +48,6 @@ MIN_CONTACT_POINTS = 30  # two fragments only count as neighbours if they share 
                          # (a few touching points at a corner are not a real fracture face)
 OVERLAP_MM = 2.0         # same allowance as in our proposal (m = 2 mm)
 OVERLAP_POINTS = 3       # same rule as clinical_order_checker.py: at least 3 points deeper than 2 mm = overlap
-
-
 
 
 #  step 0: load one case
@@ -107,7 +100,6 @@ def fracture_faces(intact, contact_mm=CONTACT_MM, min_points=MIN_CONTACT_POINTS)
     return faces
 
 
-
 # step 2: neighbours
 def neighbour_pairs(faces):
     """Turn the fracture faces into a simple list of neighbour pairs, e.g. [("1","2"), ("1","3")].
@@ -115,8 +107,6 @@ def neighbour_pairs(faces):
     faces has both (a, b) and (b, a); sorting each pair and putting them in a set keeps each pair once.
     """
     return sorted({tuple(sorted(pair, key=int)) for pair in faces}, key=lambda p: (int(p[0]), int(p[1])))
-
-
 
 
 # step 3: overlap check
@@ -183,10 +173,6 @@ def prepare_case(case_dir, check_order=False):
     return info
 
 
-
-
-
-
 #  helper for the rest of the team
 def load_fracture_faces(case_dir):
     """Read fracture_faces.npz back as {(a, b): indices of the points of a that touch b}.
@@ -198,10 +184,6 @@ def load_fracture_faces(case_dir):
     """
     data = np.load(Path(case_dir) / "fracture_faces.npz")
     return {tuple(key.split("_")): data[key] for key in data.files}
-
-
-
-
 
 
 def main():
@@ -216,9 +198,6 @@ def main():
     a = ap.parse_args()
 
 
-
-
-
     # Case 1: the folder is a single case (no batch_summary.json) -> preparing it and stop.
     summary_path = a.path / "batch_summary.json"
     if not summary_path.exists():
@@ -227,15 +206,10 @@ def main():
         return
 
 
-
-
-
     # Case 2: the folder is a batch -> take only the cases that the fracture generator made
     # successfully ("created" = made now, "skipped" = made in an earlier run; "failed" is left out).
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     case_dirs = [c["output_directory"] for c in summary["cases"] if c["status"] in ("created", "skipped")]
-
-
 
 
     # Prepare every case and remember the usable ones (no overlap at the start).
@@ -261,9 +235,6 @@ def main():
     pool = order_matters if a.order_check else usable
 
 
-
-
-
     # Shuffle the usable cases (always the same way because of the seed)
     # split them: first n_tune for tuning, the next n_test for testing.
     rng = np.random.default_rng(a.seed)
@@ -274,8 +245,6 @@ def main():
         split["order_matters"] = len(order_matters)
         split["largest_first_stuck"] = largest_first_stuck
     (a.path / "cases_3d.json").write_text(json.dumps(split, indent=2) + "\n", encoding="utf-8")
-
-
 
 
    

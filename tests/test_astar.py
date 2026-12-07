@@ -1,18 +1,20 @@
+import importlib.util
 from pathlib import Path
 from random import Random
-import sys
 
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "src"))
-sys.path.insert(0, str(REPO_ROOT / "scripts" / "order_benchmark"))
 
 from pengwin_reduction.reduction_order_search.astar_order_searcher import astar
 from pengwin_reduction.case_generation_2d.puzzle_writer import save_puzzle
 from pengwin_reduction.reduction_order_search.order_checker import follow, n_feasible
 from pengwin_reduction.reduction_order_search.order_searcher import ucs
-import order_benchmark_runner
+
+# The benchmark is a script, not part of the package: load it from its file.
+_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "order_benchmark" / "order_benchmark_runner.py"
+_spec = importlib.util.spec_from_file_location("order_benchmark_runner", _SCRIPT)
+order_benchmark_runner = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(order_benchmark_runner)
 
 
 def test_final_blocker_is_pruned_and_start_blocker_can_move_away():

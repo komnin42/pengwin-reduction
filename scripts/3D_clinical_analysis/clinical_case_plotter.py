@@ -7,13 +7,12 @@ Usage:
 The .obj holds one object per fragment ("o 1", "o 101", ...); the JSON holds a 4x4
 homogeneous transform per fragment_id. A transform is applied as  p' = R p + t.
 """
-import os, sys
+import sys
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"))
-from pengwin_reduction.point_geometry.point_transformer import apply_transform  # noqa: E402
-from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
-from pengwin_reduction.case_data_assembly.plan_reader import load_plan  # noqa: E402
+from pengwin_reduction.point_geometry.point_transformer import apply_transform
+from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
+from pengwin_reduction.case_data_assembly.plan_reader import load_plan
 
 
 def plot_matplotlib(frags, plan, out_png="pengwin_before_after.png", max_faces=15000):

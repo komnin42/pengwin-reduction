@@ -20,50 +20,11 @@ Usage (needs numpy and scipy):
 Outputs: a table per case and tolerance, a summary, order_matters.csv, and for each case one example
 of a blocked "largest first" order (which fragment gets blocked by which).
 """
-import argparse, csv, json, os, sys, time
+import argparse, csv, os, time
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"))
-from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
-from pengwin_reduction.case_data_assembly.plan_reader import load_plan  # noqa: E402
-from pengwin_reduction.collision_detection_3d.collision_table_builder import build_collision_tables  # noqa: E402
-from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment  # noqa: E402
-from pengwin_reduction.point_geometry.moving_fragment_checker import moving_fragments  # noqa: E402
-from pengwin_reduction.reduction_order_search.baseline_orderer import size_order  # noqa: E402
-from pengwin_reduction.reduction_order_search.order_checker import first_block, follow, n_feasible  # noqa: E402
-
-
-# ------------------------------------------------------------------ per case
-def analyse_case(case_dir, tols, min_points, steps, max_orders):
-    # Generated cases have two OBJ files (intact and displaced): use the displaced one.
-    objs = sorted(f for f in os.listdir(case_dir) if f.endswith(".obj"))
-    obj = "peripelvic-fracture-fragments.obj" if "peripelvic-fracture-fragments.obj" in objs else objs[0]
-    fr = {k: PreparedFragment(k, V, F) for k, (V, F) in load_obj(os.path.join(case_dir, obj)).items()}
-    gt = load_plan(os.path.join(case_dir, "plan_pl_gt.json"))
-    gt = {k: gt.get(k, np.eye(4)) for k in fr}
-
-    moving = moving_fragments({k: f.sample_points for k, f in fr.items()}, gt)
-    coll = build_collision_tables(fr, gt, moving, tols, min_points, steps)
-
-    fixed = [k for k in fr if k not in moving]
-    size = {k: f.size for k, f in fr.items()}
-    rows = []
-    for t in tols:
-        c = coll[t]
-        feasible, total = n_feasible(moving, fixed, c, fr, max_orders)
-        largest = size_order(moving, size)
-        blk = first_block(largest, fixed, c, fr)
-        if blk is not None:  # r counts as reduced if it moved back before p
-            blk = (*blk, "reduced" if blk[1] in largest[:largest.index(blk[0])] else "not yet reduced")
-        rows.append(dict(
-            case=os.path.basename(os.path.normpath(case_dir)), tol_mm=t, n_fragments=len(fr), n_moving=len(moving),
-            colliding_pairs=sum(1 for v in c.values() if any(v)),
-            order_dependent_pairs=sum(1 for (p, r), v in c.items() if r in moving and v[0] != v[1]),
-            orders_checked=total, feasible_orders=feasible, feasible_share=round(feasible / total, 3),
-            largest_first_ok=blk is None, smallest_first_ok=follow(size_order(moving, size, largest_first=False), fixed, c, fr),
-            largest_first_blocked=("" if blk is None else f"{blk[0]} blocked by {blk[1]} ({blk[2]})"),
-        ))
-    return rows
+from pengwin_reduction.case_data_assembly.plan_reader import load_plan
+from pengwin_reduction.reduction_order_search.case_order_summarizer import analyse_case
 
 
 def main():
