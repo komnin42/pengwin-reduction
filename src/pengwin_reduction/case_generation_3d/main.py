@@ -6,10 +6,9 @@ import argparse
 from dataclasses import replace
 from pathlib import Path
 
-from .batch_generator import generate_batch
+from .batch_generator import generate_batch, generate_pelvis_batch
 from .case_writer import BATCH_SUMMARY_FILENAME
 from .fracture_config import FractureConfig, PelvisConfig
-from .pelvis_batch_generator import generate_pelvis_batch
 from .single_case_generator import generate_single_case
 
 

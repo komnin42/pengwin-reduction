@@ -10,14 +10,12 @@ from typing import Any
 import numpy as np
 
 from ..point_geometry.point_transformer import apply_transform
-from .case_writer import _save_label_nifti, _software_versions, write_multi_object_obj
+from .case_writer import _save_label_nifti, _save_preview, _software_versions, write_multi_object_obj
 from .fracture_config import FractureConfig
-from .fragment_label_checker import validate_fragment_labels
 from .mask_reader import clean_mask, load_nifti_mask, voxel_to_world
-from .mask_splitter import split_mask_into_fragments
+from .mask_splitter import split_mask_into_fragments, validate_fragment_labels
 from .mesh_builder import labels_to_meshes, mesh_topology
 from .overlap_free_displacement_sampler import _displace_without_overlap
-from .preview_plotter import _save_preview
 
 
 def generate_single_case(

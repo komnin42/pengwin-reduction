@@ -9,14 +9,12 @@ from typing import Any
 
 import numpy as np
 
-from .case_writer import _save_label_nifti, _software_versions, write_multi_object_obj
+from .case_writer import _save_label_nifti, _save_preview, _software_versions, write_multi_object_obj
 from .fracture_config import FractureConfig, PELVIS_BONES, PELVIS_ID_OFFSETS, PelvisConfig
-from .fragment_label_checker import validate_fragment_labels
 from .mask_reader import _find_template, clean_mask, load_nifti_mask, voxel_to_world
-from .mask_splitter import _split_bone
+from .mask_splitter import _split_bone, validate_fragment_labels
 from .mesh_builder import Mesh, labels_to_meshes, mesh_topology
 from .overlap_free_displacement_sampler import _displace_without_overlap, contact_pivots
-from .preview_plotter import _save_preview
 
 
 def generate_pelvis_case(
