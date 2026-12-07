@@ -5,12 +5,11 @@ Applies every transform from plan_pl_gt.json and reports, per pair of touching f
     share of points within 1 mm / 2 mm.
 Usage: python3 ground_truth_fit_checker.py <mesh_root> --cases 002 003 ...   (or --n 20)
 """
-import argparse, json, os
+import argparse, os
 import numpy as np
-from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment, penetration_depths
+from pengwin_reduction.case_data_assembly.case_assembler import assemble_mesh_case
+from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import penetration_depths
 from pengwin_reduction.point_geometry.point_transformer import apply_transform
-from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
-from pengwin_reduction.case_data_assembly.plan_reader import load_plan
 from scipy.spatial import cKDTree
 
 ap = argparse.ArgumentParser(); ap.add_argument("mesh_root"); ap.add_argument("--cases", nargs="*"); ap.add_argument("--n", type=int, default=20)
@@ -19,9 +18,7 @@ cases = a.cases or sorted(os.listdir(a.mesh_root))[:a.n]
 allpairs = []
 for cid in cases:
     d = os.path.join(a.mesh_root, cid)
-    fr = {k: PreparedFragment(k, V, F) for k, (V, F) in load_obj(os.path.join(d, "peripelvic-fracture-fragments.obj")).items()}
-    gt = load_plan(os.path.join(d, "plan_pl_gt.json"))
-    G = {k: gt.get(k, np.eye(4)) for k in fr}
+    fr, G, _ = assemble_mesh_case(d)
     W = {k: apply_transform(G[k], fr[k].vertices) for k in fr}
     trees = {k: cKDTree(W[k]) for k in fr}
     for p in fr:

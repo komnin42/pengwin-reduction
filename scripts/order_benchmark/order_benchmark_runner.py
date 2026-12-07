@@ -11,23 +11,18 @@ depths are measured only once.
 """
 
 import argparse
-import json
 import math
 from pathlib import Path
-import sys
 import time
 
 import numpy as np
 from shapely.geometry import Polygon
 
 
-from pengwin_reduction.case_data_assembly.case_loader import find_cases
-from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
-from pengwin_reduction.case_data_assembly.plan_reader import load_plan
+from pengwin_reduction.case_data_assembly.case_assembler import assemble_mesh_case, find_cases
 from pengwin_reduction.collision_detection_2d.collision_table_builder import collision_table
 from pengwin_reduction.collision_detection_3d.collision_table_builder import build_collision_tables
-from pengwin_reduction.collision_detection_3d.penetration_depth_estimator import PreparedFragment
-from pengwin_reduction.point_geometry.moving_fragment_checker import mean_movement, moving_fragments
+from pengwin_reduction.point_geometry.moving_fragment_checker import mean_movement
 from pengwin_reduction.case_data_assembly.puzzle_reader import load_puzzle
 from pengwin_reduction.reduction_order_search.astar_order_searcher import astar
 from pengwin_reduction.reduction_order_search.baseline_orderer import greedy, size_order
@@ -76,11 +71,8 @@ def mesh_tables(case, tolerances, min_points=3, steps=20):
         Tolerance to ``moving``, ``fixed``, ``table``, ``ids``, ``cost`` (mean
         travel of a fragment's points, mm) and ``size`` (vertex count).
     """
-    fr = {k: PreparedFragment(k, V, F) for k, (V, F) in load_obj(case / "peripelvic-fracture-fragments.obj").items()}
-    gt = load_plan(case / "plan_pl_gt.json")
-    gt = {k: gt.get(k, np.eye(4)) for k in fr}
+    fr, gt, moving = assemble_mesh_case(case)
     points = {k: f.sample_points for k, f in fr.items()}
-    moving = moving_fragments(points, gt)
     tables = build_collision_tables(fr, gt, moving, tolerances, min_points, steps)
     common = dict(moving=moving, fixed=[k for k in fr if k not in moving], ids=list(fr),
                   cost={k: mean_movement(gt[k], p) for k, p in points.items()}, size={k: f.size for k, f in fr.items()})

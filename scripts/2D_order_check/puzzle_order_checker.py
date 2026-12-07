@@ -2,7 +2,6 @@
 
 import argparse
 from pathlib import Path
-import sys
 
 
 from pengwin_reduction.reduction_order_search.puzzle_order_summarizer import order_report

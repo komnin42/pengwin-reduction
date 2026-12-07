@@ -6,13 +6,8 @@ by the case preparation (``--order-check``).
 
 import os
 
-import numpy as np
-
-from ..case_data_assembly.mesh_reader import load_obj
-from ..case_data_assembly.plan_reader import load_plan
+from ..case_data_assembly.case_assembler import assemble_mesh_case
 from ..collision_detection_3d.collision_table_builder import build_collision_tables
-from ..collision_detection_3d.penetration_depth_estimator import PreparedFragment
-from ..point_geometry.moving_fragment_checker import moving_fragments
 from .baseline_orderer import size_order
 from .order_checker import first_block, follow, n_feasible
 
@@ -39,14 +34,7 @@ def analyse_case(case_dir, tols, min_points, steps, max_orders):
         One row per tolerance: fragment counts, colliding pairs, feasible orders,
         whether largest / smallest first work, and where largest first gets blocked.
     """
-    # Generated cases have two OBJ files (intact and displaced): use the displaced one.
-    objs = sorted(f for f in os.listdir(case_dir) if f.endswith(".obj"))
-    obj = "peripelvic-fracture-fragments.obj" if "peripelvic-fracture-fragments.obj" in objs else objs[0]
-    fr = {k: PreparedFragment(k, V, F) for k, (V, F) in load_obj(os.path.join(case_dir, obj)).items()}
-    gt = load_plan(os.path.join(case_dir, "plan_pl_gt.json"))
-    gt = {k: gt.get(k, np.eye(4)) for k in fr}
-
-    moving = moving_fragments({k: f.sample_points for k, f in fr.items()}, gt)
+    fr, gt, moving = assemble_mesh_case(case_dir)
     coll = build_collision_tables(fr, gt, moving, tols, min_points, steps)
 
     fixed = [k for k in fr if k not in moving]
