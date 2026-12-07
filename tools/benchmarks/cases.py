@@ -10,8 +10,11 @@ from scipy.spatial import cKDTree
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO_ROOT / "src"), str(REPO_ROOT / "tools/clinic_dataset_analysis")]
 
-from order_matters import load_obj, voxel_sample
-from pengwin_reduction.synthetic_fracture import apply_transform
+from pengwin_reduction.point_geometry.point_transformer import apply_transform
+
+from pengwin_reduction.point_geometry.point_sampler import voxel_sample
+from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
+from pengwin_reduction.case_data_assembly.plan_reader import load_plan
 from pengwin_reduction.puzzle2d.utils.io import load_puzzle
 
 
@@ -62,7 +65,7 @@ def load_case(case, contact_mm=2.0, sample_mm=1.5, min_points=50):
         fragments, plan, faces = load_puzzle(case)
         return fragments, plan, {tuple(key.split("_to_")): points for key, points in faces.items()}
     meshes = load_obj(case / "peripelvic-fracture-fragments.obj")
-    gt = {e["fragment_id"]: np.asarray(e["transformation"]) for e in json.loads((case / "plan_pl_gt.json").read_text())}
+    gt = load_plan(case / "plan_pl_gt.json")
     plan = {k: gt.get(k, np.eye(4)) for k in meshes}
     fragments = {k: voxel_sample(V, sample_mm) for k, (V, F) in meshes.items()}
     reduced = {k: apply_transform(plan[k], P) for k, P in fragments.items()}

@@ -6,6 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ...case_data_assembly.plan_reader import load_plan
+
 
 def make_run_dir(root, level):
     """Create a uniquely named directory for one generation run.
@@ -86,6 +88,5 @@ def load_puzzle(directory):
     if (directory / "faces.npz").exists():
         with np.load(directory / "faces.npz") as data:
             faces = {k: data[k] for k in data.files}
-    entries = json.loads((directory / "plan_pl_gt.json").read_text())
-    plan = {e["fragment_id"]: np.asarray(e["transformation"]) for e in entries}
+    plan = load_plan(directory / "plan_pl_gt.json")
     return fragments, plan, faces

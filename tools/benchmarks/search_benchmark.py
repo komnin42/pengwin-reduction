@@ -21,9 +21,11 @@ from shapely.geometry import Polygon
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cases import find_cases
-from order_matters import Frag, apply, depths, load_obj, straight_path
+from order_matters import Frag, depths, straight_path
 from pengwin_reduction.astar import astar
-from pengwin_reduction.puzzle2d.utils.transforms import apply_transform
+from pengwin_reduction.point_geometry.point_transformer import apply_transform
+from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
+from pengwin_reduction.case_data_assembly.plan_reader import load_plan
 from pengwin_reduction.puzzle2d.utils.collision import collision_table
 from pengwin_reduction.puzzle2d.utils.io import load_puzzle
 from pengwin_reduction.search import follow, greedy, n_feasible, ucs
@@ -71,9 +73,9 @@ def mesh_table(case, tol=2.0, min_points=3, steps=20):
         fragment's points, mm) and ``size`` (vertex count).
     """
     fr = {k: Frag(k, V, F) for k, (V, F) in load_obj(case / "peripelvic-fracture-fragments.obj").items()}
-    gt = {e["fragment_id"]: np.asarray(e["transformation"]) for e in json.loads((case / "plan_pl_gt.json").read_text())}
+    gt = load_plan(case / "plan_pl_gt.json")
     gt = {k: gt.get(k, np.eye(4)) for k in fr}
-    cost = {k: float(np.linalg.norm(apply(gt[k], f.pts) - f.pts, axis=1).mean()) for k, f in fr.items()}
+    cost = {k: float(np.linalg.norm(apply_transform(gt[k], f.pts) - f.pts, axis=1).mean()) for k, f in fr.items()}
     angle = {k: math.degrees(math.acos(np.clip((np.trace(gt[k][:3, :3]) - 1) / 2, -1, 1))) for k in fr}
     moving = [k for k in fr if cost[k] > 1 or angle[k] > 1]
     table = {}
@@ -85,8 +87,8 @@ def mesh_table(case, tol=2.0, min_points=3, steps=20):
             flags = []
             for Xr in [np.eye(4)] + ([gt[r]] if r in moving else []):
                 inv = np.linalg.inv(Xr)
-                p_in_r = np.array([depths(apply(inv @ T, fr[p].pts), fr[r]) for T in path])
-                r_in_p = np.array([depths(apply(np.linalg.inv(T) @ Xr, fr[r].pts), fr[p]) for T in path])
+                p_in_r = np.array([depths(apply_transform(inv @ T, fr[p].pts), fr[r]) for T in path])
+                r_in_p = np.array([depths(apply_transform(np.linalg.inv(T) @ Xr, fr[r].pts), fr[p]) for T in path])
                 hit = False
                 for D in (p_in_r, r_in_p):
                     counts = (D > tol).sum(axis=1)

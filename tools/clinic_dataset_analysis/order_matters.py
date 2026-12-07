@@ -25,50 +25,15 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation as Rot, Slerp
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"))
+from pengwin_reduction.point_geometry.point_transformer import apply_transform  # noqa: E402
+from pengwin_reduction.point_geometry.normal_estimator import vertex_normals  # noqa: E402
+from pengwin_reduction.point_geometry.point_sampler import voxel_sample  # noqa: E402
+from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
+from pengwin_reduction.case_data_assembly.plan_reader import load_plan  # noqa: E402
+
 
 # ------------------------------------------------------------------ geometry
-def load_obj(path):
-    verts, objs, cur = [], {}, None
-    with open(path) as f:
-        for line in f:
-            if line.startswith("v "):
-                verts.append(line.split()[1:4])
-            elif line.startswith("o "):
-                cur = line.split()[1]; objs[cur] = []
-            elif line.startswith("f "):
-                objs[cur].append([int(t.split("/")[0]) - 1 for t in line.split()[1:4]])
-    verts = np.asarray(verts, dtype=float)
-    out = {}
-    for fid, faces in objs.items():
-        faces = np.asarray(faces)
-        used = np.unique(faces)
-        remap = np.full(len(verts), -1); remap[used] = np.arange(len(used))
-        out[fid] = (verts[used], remap[faces])
-    return out
-
-
-def vertex_normals(V, F):
-    a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
-    fn = np.cross(b - a, c - a)
-    N = np.zeros_like(V)
-    for i in range(3):
-        np.add.at(N, F[:, i], fn)
-    N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
-    if np.einsum("ij,ij->i", a, np.cross(b, c)).sum() < 0:  # outward normals
-        N = -N
-    return N
-
-
-def voxel_sample(P, s):
-    k = np.floor(P / s).astype(np.int64)
-    _, idx = np.unique(k, axis=0, return_index=True)
-    return P[np.sort(idx)]
-
-
-def apply(T, P):
-    return P @ T[:3, :3].T + T[:3, 3]
-
-
 class Frag:
     def __init__(self, fid, V, F):
         self.id, self.V, self.size = fid, V, len(V)
@@ -105,13 +70,12 @@ def analyse_case(case_dir, tols, min_points, steps, max_orders):
     objs = sorted(f for f in os.listdir(case_dir) if f.endswith(".obj"))
     obj = "peripelvic-fracture-fragments.obj" if "peripelvic-fracture-fragments.obj" in objs else objs[0]
     fr = {k: Frag(k, V, F) for k, (V, F) in load_obj(os.path.join(case_dir, obj)).items()}
-    gt = {d["fragment_id"]: np.asarray(d["transformation"])
-          for d in json.load(open(os.path.join(case_dir, "plan_pl_gt.json")))}
+    gt = load_plan(os.path.join(case_dir, "plan_pl_gt.json"))
 
     moving = []
     for k, f in fr.items():
         G = gt.get(k, np.eye(4))
-        mv = np.linalg.norm(apply(G, f.pts) - f.pts, axis=1).mean()
+        mv = np.linalg.norm(apply_transform(G, f.pts) - f.pts, axis=1).mean()
         ang = math.degrees(math.acos(np.clip((np.trace(G[:3, :3]) - 1) / 2, -1, 1)))
         if mv > 1 or ang > 1:
             moving.append(k)
@@ -128,8 +92,8 @@ def analyse_case(case_dir, tols, min_points, steps, max_orders):
             res = []
             for Xr in states:
                 inv = np.linalg.inv(Xr)
-                D1 = np.array([depths(apply(inv @ T, fr[p].pts), fr[r]) for T in paths[p]])   # p's points inside r
-                D2 = np.array([depths(apply(np.linalg.inv(T) @ Xr, fr[r].pts), fr[p]) for T in paths[p]])  # r's points inside p
+                D1 = np.array([depths(apply_transform(inv @ T, fr[p].pts), fr[r]) for T in paths[p]])   # p's points inside r
+                D2 = np.array([depths(apply_transform(np.linalg.inv(T) @ Xr, fr[r].pts), fr[p]) for T in paths[p]])  # r's points inside p
                 res.append((D1, D2))
             for t in tols:
                 flags = []
@@ -200,7 +164,7 @@ def main():
             p = os.path.join(a.mesh_root, cid, "plan_pl_gt.json")
             if not os.path.exists(p):
                 continue
-            n_mov = sum(1 for d in json.load(open(p)) if not np.allclose(d["transformation"], np.eye(4), atol=1e-3))
+            n_mov = sum(1 for T in load_plan(p).values() if not np.allclose(T, np.eye(4), atol=1e-3))
             if n_mov >= 3:
                 cases.append(cid)
             if len(cases) == a.n:

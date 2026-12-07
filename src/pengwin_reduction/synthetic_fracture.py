@@ -34,6 +34,10 @@ from scipy.sparse.csgraph import connected_components as graph_connected_compone
 from scipy.spatial.transform import Rotation
 from skimage.measure import marching_cubes
 
+from .point_geometry.point_transformer import apply_transform
+from .point_geometry.normal_estimator import vertex_normals
+from .point_geometry.point_sampler import voxel_sample
+
 
 # Face connectivity is intentionally stricter than 26-connectivity. Two voxel
 # clusters touching at only an edge or corner do not form a physically useful
@@ -467,12 +471,6 @@ def mesh_topology(mesh: Mesh) -> dict[str, Any]:
     }
 
 
-def apply_transform(transform: np.ndarray, points: np.ndarray) -> np.ndarray:
-    """Apply a 4x4 homogeneous transform to row-vector points."""
-
-    return points @ transform[:3, :3].T + transform[:3, 3]
-
-
 CLINICAL_DISPLACEMENTS_FILE = Path(__file__).with_name("clinical_displacements.json")
 
 
@@ -636,44 +634,6 @@ def sample_fragment_displacements(
 # realistic (real bone pieces can't be inside each other), so we check for it here.
 
 
-def _outward_vertex_normals(mesh: Mesh) -> np.ndarray:
-    """For every vertex, a direction that points out of the fragment (its "normal").
-
-    We need it to tell if a point is inside or outside the fragment.
-    """
-
-    vertices, faces = mesh.vertices, mesh.faces
-    # The three corners of every triangle.
-    a, b, c = vertices[faces[:, 0]], vertices[faces[:, 1]], vertices[faces[:, 2]]
-    # Cross product = a direction standing straight up on the triangle.
-    # Its length is twice the triangle area, so big triangles count more.
-    face_normals = np.cross(b - a, c - a)
-    # Add the triangle normals to their three corners ...
-    normals = np.zeros_like(vertices)
-    for corner in range(3):
-        np.add.at(normals, faces[:, corner], face_normals)
-    # ... and make every normal 1 long (1e-12 avoids dividing by zero).
-    normals /= np.linalg.norm(normals, axis=1, keepdims=True) + 1e-12
-    # The normals could all point inwards instead of outwards. A closed surface whose
-    # normals point outwards has a positive volume, so if the volume is negative we flip them.
-    if np.einsum("ij,ij->i", a, np.cross(b, c)).sum() < 0:
-        normals = -normals
-    return normals
-
-
-def _voxel_sample(points: np.ndarray, spacing_mm: float = 3.0) -> np.ndarray:
-    """Keep only one point per 3 mm cube, so the check stays fast.
-
-    A fragment has many thousand vertices; checking every one is slow and not needed.
-    """
-
-    # Which 3 mm cube each point falls into (cube number in x, y and z).
-    keys = np.floor(points / spacing_mm).astype(np.int64)
-    # Keep the first point of every cube.
-    _, index = np.unique(keys, axis=0, return_index=True)
-    return points[np.sort(index)]
-
-
 def find_start_overlaps(meshes: Mapping[str, Mesh], config: FractureConfig) -> list[dict[str, Any]]:
     """Find pairs of fragments that stick into each other.
 
@@ -694,8 +654,8 @@ def find_start_overlaps(meshes: Mapping[str, Mesh], config: FractureConfig) -> l
         prepared[fragment_id] = (
             cKDTree(mesh.vertices),
             mesh.vertices,
-            _outward_vertex_normals(mesh),
-            _voxel_sample(mesh.vertices),
+            vertex_normals(mesh.vertices, mesh.faces),
+            voxel_sample(mesh.vertices, 3.0),
         )
 
     def points_inside(points: np.ndarray, other_id: str) -> int:

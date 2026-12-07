@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from ...point_geometry.point_transformer import apply_transform  # noqa: F401  (imported from here by the puzzle code and notebooks)
+
 
 def rigid_transform(angle_deg, translation, center=(0.0, 0.0)):
     """Build a 2D rotation about a center followed by a translation.
@@ -27,24 +29,6 @@ def rigid_transform(angle_deg, translation, center=(0.0, 0.0)):
     transform[:2, :2] = rotation
     transform[:2, 2] = center - rotation @ center + np.asarray(translation, dtype=float)
     return transform
-
-
-def apply_transform(transform, points):
-    """Apply a 2D homogeneous transform to row-vector points.
-
-    Parameters
-    ----------
-    transform : numpy.ndarray, shape (3, 3)
-        Homogeneous transform.
-    points : numpy.ndarray, shape (N, 2)
-        Points, one per row.
-
-    Returns
-    -------
-    numpy.ndarray, shape (N, 2)
-        Transformed points.
-    """
-    return points @ transform[:2, :2].T + transform[:2, 2]
 
 
 def rotation_angle(transform):

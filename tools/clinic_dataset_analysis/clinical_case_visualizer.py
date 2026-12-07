@@ -7,40 +7,13 @@ Usage:
 The .obj holds one object per fragment ("o 1", "o 101", ...); the JSON holds a 4x4
 homogeneous transform per fragment_id. A transform is applied as  p' = R p + t.
 """
-import json, sys
+import os, sys
 import numpy as np
 
-
-def load_obj_fragments(path):
-    """Return {fragment_id: (V, F)} with per-fragment 0-based face indices."""
-    verts, objs, cur = [], {}, None
-    with open(path) as f:
-        for line in f:
-            if line.startswith("v "):
-                verts.append([float(x) for x in line.split()[1:4]])
-            elif line.startswith("o "):
-                cur = line.split()[1]
-                objs[cur] = []
-            elif line.startswith("f "):
-                # "f a b c" or "f a/b/c ..." ; OBJ indices are global and 1-based
-                objs[cur].append([int(tok.split("/")[0]) - 1 for tok in line.split()[1:4]])
-    verts = np.asarray(verts)
-    out = {}
-    for fid, faces in objs.items():
-        faces = np.asarray(faces)
-        used = np.unique(faces)
-        remap = np.full(verts.shape[0], -1)
-        remap[used] = np.arange(len(used))
-        out[fid] = (verts[used], remap[faces])
-    return out
-
-
-def load_plan(path):
-    return {d["fragment_id"]: np.asarray(d["transformation"]) for d in json.load(open(path))}
-
-
-def apply(T, V):
-    return V @ T[:3, :3].T + T[:3, 3]
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"))
+from pengwin_reduction.point_geometry.point_transformer import apply_transform  # noqa: E402
+from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
+from pengwin_reduction.case_data_assembly.plan_reader import load_plan  # noqa: E402
 
 
 def plot_matplotlib(frags, plan, out_png="pengwin_before_after.png", max_faces=15000):
@@ -57,7 +30,7 @@ def plot_matplotlib(frags, plan, out_png="pengwin_before_after.png", max_faces=1
         ax = fig.add_subplot(1, 2, k + 1, projection="3d")
         for i, (fid, (V, F)) in enumerate(sorted(frags.items(), key=lambda x: int(x[0]))):
             if moved and fid in plan:
-                V = apply(plan[fid], V)
+                V = apply_transform(plan[fid], V)
             step = max(1, len(F) // max_faces)  # thin out faces so matplotlib stays responsive
             tris = V[F[::step]]
             ax.add_collection3d(Poly3DCollection(tris, facecolor=colors[i % 10], edgecolor="none",
@@ -80,7 +53,7 @@ def show_open3d(frags, plan):
         meshes = []
         for i, (fid, (V, F)) in enumerate(sorted(frags.items(), key=lambda x: int(x[0]))):
             if moved and fid in plan:
-                V = apply(plan[fid], V)
+                V = apply_transform(plan[fid], V)
             m = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(V), o3d.utility.Vector3iVector(F))
             m.compute_vertex_normals(); m.paint_uniform_color(colors[i % len(colors)])
             meshes.append(m)
@@ -89,7 +62,7 @@ def show_open3d(frags, plan):
 
 if __name__ == "__main__":
     obj_path, plan_path = sys.argv[1], sys.argv[2]
-    frags, plan = load_obj_fragments(obj_path), load_plan(plan_path)
+    frags, plan = load_obj(obj_path), load_plan(plan_path)
     for fid, (V, F) in frags.items():
         T = plan.get(fid, np.eye(4))
         ang = np.degrees(np.arccos(np.clip((np.trace(T[:3, :3]) - 1) / 2, -1, 1)))

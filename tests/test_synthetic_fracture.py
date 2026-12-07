@@ -45,7 +45,7 @@ from pengwin_reduction.synthetic_fracture import (
     validate_fragment_labels,
     write_multi_object_obj,
 )
-from tools.clinic_dataset_analysis.clinical_case_visualizer import load_obj_fragments
+from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
 
 # Some tests need nibabel (to read/write NIfTI files). They are skipped if it is not installed.
 NIBABEL_AVAILABLE = importlib.util.find_spec("nibabel") is not None
@@ -151,7 +151,7 @@ class SyntheticFractureTests(unittest.TestCase):
         np.testing.assert_allclose(directions["1"], [-1, 0, 0], atol=1e-6)
         np.testing.assert_allclose(directions["2"], [1, 0, 0], atol=1e-6)
 
-    # Saving: the OBJ files written by the generator must be readable by load_obj_fragments
+    # Saving: the OBJ files written by the generator must be readable by load_obj
     # (tools/clinic_dataset_analysis/clinical_case_visualizer.py), the loader the rest of the project uses.
     def test_obj_is_compatible_with_existing_loader(self):
         # Two tiny meshes, one triangle each.
@@ -169,7 +169,7 @@ class SyntheticFractureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "fragments.obj"
             write_multi_object_obj(meshes, path)
-            loaded = load_obj_fragments(path)
+            loaded = load_obj(path)
         # Same fragment ids, same points and same triangles as before.
         self.assertEqual(set(loaded), {"1", "2"})
         for fragment_id in meshes:
@@ -542,7 +542,7 @@ class WholePelvisTests(unittest.TestCase):
             # No overlap in the accepted displacement.
             self.assertEqual(metadata["displacement_attempts"][-1]["overlaps"], [])
             # The fragment OBJ files can be read by the loader the rest of the project uses.
-            loaded = load_obj_fragments(folder / "out" / "peripelvic-fracture-fragments.obj")
+            loaded = load_obj(folder / "out" / "peripelvic-fracture-fragments.obj")
             self.assertEqual(set(loaded), set(ids))
             for bone in ("SA", "LI", "RI"):
                 self.assertTrue((folder / "out" / f"fracture_labels_{bone}.nii.gz").is_file())

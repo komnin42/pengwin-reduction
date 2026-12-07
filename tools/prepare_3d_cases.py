@@ -37,7 +37,9 @@ from scipy.spatial import cKDTree
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
-from tools.clinic_dataset_analysis.clinical_case_visualizer import load_obj_fragments, load_plan  
+sys.path.insert(0, str(REPO_ROOT / "src"))
+from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
+from pengwin_reduction.case_data_assembly.plan_reader import load_plan  # noqa: E402
 from tools.clinic_dataset_analysis.order_matters import Frag, analyse_case, depths  
 
 
@@ -63,9 +65,9 @@ def load_case(case_dir):
         # the biggest fragment; it stays fixed and is the reference for the others
         "anchor": meta["anchor_fragment_id"],
         # fragments in their correct (intact) position -> used to find the fracture faces
-        "intact": load_obj_fragments(case_dir / "reduced-fragments.obj"),
+        "intact": load_obj(case_dir / "reduced-fragments.obj"),
         # fragments in their broken (displaced) position -> this is the input for the search
-        "displaced": load_obj_fragments(case_dir / "peripelvic-fracture-fragments.obj"),
+        "displaced": load_obj(case_dir / "peripelvic-fracture-fragments.obj"),
         # ground truth: for each fragment the 4x4 matrix that moves it back to its correct position
         "gt": load_plan(case_dir / "plan_pl_gt.json"),
     }

@@ -22,7 +22,8 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
-from tools.clinic_dataset_analysis.clinical_case_visualizer import load_obj_fragments  # noqa: E402
+sys.path.insert(0, str(REPO_ROOT / "src"))
+from pengwin_reduction.case_data_assembly.mesh_reader import load_obj  # noqa: E402
 from tools.clinic_dataset_analysis.order_matters import Frag, depths  # noqa: E402
 
 OVERLAP_MM = 2.0  # same allowance as in the proposal and in prepare_3d_cases.py
@@ -33,7 +34,7 @@ def overlap_points(case_dir):
 
     Returns (fragments, inside): fragments = {id: sample points}, inside = {id: True/False per point}.
     """
-    displaced = load_obj_fragments(Path(case_dir) / "peripelvic-fracture-fragments.obj")
+    displaced = load_obj(Path(case_dir) / "peripelvic-fracture-fragments.obj")
     frags = {fid: Frag(fid, V, F) for fid, (V, F) in displaced.items()}
     inside = {}
     for a in frags:
