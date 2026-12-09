@@ -1,17 +1,20 @@
+import importlib.util
 from pathlib import Path
 from random import Random
-import sys
 
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "src"))
-sys.path.insert(0, str(REPO_ROOT))
 
-from pengwin_reduction.astar import astar
-from pengwin_reduction.puzzle2d.utils.io import save_puzzle
-from pengwin_reduction.search import follow, n_feasible, ucs
-from tools.benchmarks import search_benchmark
+from pengwin_reduction.reduction_order_search.astar_order_searcher import astar
+from pengwin_reduction.case_generation_2d.puzzle_writer import save_puzzle
+from pengwin_reduction.reduction_order_search.order_checker import follow, n_feasible
+from pengwin_reduction.reduction_order_search.order_searcher import ucs
+
+# The benchmark is a script, not part of the package: load it from its file.
+_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "order_benchmark" / "order_benchmark_runner.py"
+_spec = importlib.util.spec_from_file_location("order_benchmark_runner", _SCRIPT)
+order_benchmark_runner = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(order_benchmark_runner)
 
 
 def test_final_blocker_is_pruned_and_start_blocker_can_move_away():
@@ -68,13 +71,13 @@ def test_benchmark_only_adds_astar_results_when_requested(tmp_path, capsys):
     plan["C"][:2, 2] = [-6, 0]
     save_puzzle(tmp_path / "example", fragments, plan)
 
-    baseline = search_benchmark.main([str(tmp_path)])
+    baseline = order_benchmark_runner.main([str(tmp_path)])
     baseline_lines = capsys.readouterr().out.splitlines()
     assert baseline == dict(search=1, largest_first=0, smallest_first=0, greedy=0,
                             exists=1, order_matters=1, random=0.5)
     assert len(baseline_lines) == 4
 
-    comparison = search_benchmark.main([str(tmp_path), "--with-astar"])
+    comparison = order_benchmark_runner.main([str(tmp_path), "--with-astar"])
     assert comparison == {**baseline, "astar": 1, "ucs_expanded": 4, "astar_expanded": 3}
     lines = capsys.readouterr().out.splitlines()
     assert lines[1:4] == baseline_lines[1:]  # first line includes wall time

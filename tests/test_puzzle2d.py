@@ -1,30 +1,22 @@
-from pathlib import Path
-import sys
 
 import numpy as np
 import shapely
 from shapely.geometry import LinearRing, Polygon
 from shapely.ops import unary_union
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from pengwin_reduction.puzzle2d.utils.collision import collides, order_report, straight_path
-from pengwin_reduction.puzzle2d.utils.fracture import (
-    contact_labels,
-    fracture_faces,
-    make_puzzle,
-    protrusion,
-    smooth_noise,
-    split_into_fragments,
-)
-from pengwin_reduction.puzzle2d.__main__ import main
-from pengwin_reduction.puzzle2d.utils.io import load_puzzle, make_run_dir, save_puzzle
-from pengwin_reduction.puzzle2d.utils.shapes import (
-    densify,
-    random_convex_polygon,
-)
-from pengwin_reduction.puzzle2d.utils.transforms import apply_transform, rigid_transform
+from pengwin_reduction.collision_detection_2d.move_collision_checker import collides
+from pengwin_reduction.collision_detection_2d.path_interpolator import straight_path
+from pengwin_reduction.reduction_order_search.puzzle_order_summarizer import order_report
+from pengwin_reduction.case_generation_2d.fracture_face_builder import contact_labels, fracture_faces
+from pengwin_reduction.case_generation_2d.outline_splitter import protrusion, smooth_noise, split_into_fragments
+from pengwin_reduction.case_generation_2d.puzzle_builder import make_puzzle
+from pengwin_reduction.case_generation_2d.main import main
+from pengwin_reduction.case_data_assembly.puzzle_reader import load_puzzle
+from pengwin_reduction.case_generation_2d.puzzle_writer import make_run_dir, save_puzzle
+from pengwin_reduction.case_generation_2d.outline_generator import densify, random_convex_polygon
+from pengwin_reduction.point_geometry.point_transformer import apply_transform
+from pengwin_reduction.point_geometry.rigid_transform_builder import rigid_transform
 
 
 def test_split_partitions_the_outline():

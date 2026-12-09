@@ -1,6 +1,6 @@
 """Tools for synthetic fracture generation and reduction planning."""
 
-from .synthetic_fracture import (
+from .case_generation_3d import (
     FractureConfig,
     derive_case_seed,
     discover_template_masks,

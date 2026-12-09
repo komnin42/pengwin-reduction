@@ -1,12 +1,10 @@
-from pathlib import Path
-import sys
 
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from pengwin_reduction.search import allowed, follow, greedy, n_feasible, ucs
+from pengwin_reduction.reduction_order_search.baseline_orderer import greedy
+from pengwin_reduction.reduction_order_search.order_checker import allowed, follow, n_feasible
+from pengwin_reduction.reduction_order_search.order_searcher import ucs
 
 
 def gap_example():
