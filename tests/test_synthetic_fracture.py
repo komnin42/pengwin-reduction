@@ -1,4 +1,4 @@
-"""Tests for the synthetic fracture generator (src/pengwin_reduction/synthetic_fracture.py).
+"""Tests for the synthetic fracture generator (src/pengwin_reduction/case_generation_3d/).
 
 Run all tests with:  python -m pytest tests
 
@@ -9,25 +9,19 @@ from dataclasses import asdict
 from pathlib import Path
 import importlib.util
 import json
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
 import numpy as np
 
-# Let Python find the code in src/ and tools/ without installing the project.
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "src"))
-sys.path.insert(0, str(REPO_ROOT))
 
-from pengwin_reduction.synthetic_fracture import (
+from pengwin_reduction.case_generation_3d import (
     FractureConfig,
     contact_pivots,
     discover_pelvis_samples,
     away_from_neighbour_directions,
     Mesh,
-    apply_transform,
     clean_mask,
     derive_case_seed,
     discover_template_masks,
@@ -45,7 +39,8 @@ from pengwin_reduction.synthetic_fracture import (
     validate_fragment_labels,
     write_multi_object_obj,
 )
-from tools.clinic_dataset_analysis.clinical_case_visualizer import load_obj_fragments
+from pengwin_reduction.case_data_assembly.mesh_reader import load_obj
+from pengwin_reduction.point_geometry.point_transformer import apply_transform
 
 # Some tests need nibabel (to read/write NIfTI files). They are skipped if it is not installed.
 NIBABEL_AVAILABLE = importlib.util.find_spec("nibabel") is not None
@@ -151,8 +146,8 @@ class SyntheticFractureTests(unittest.TestCase):
         np.testing.assert_allclose(directions["1"], [-1, 0, 0], atol=1e-6)
         np.testing.assert_allclose(directions["2"], [1, 0, 0], atol=1e-6)
 
-    # Saving: the OBJ files written by the generator must be readable by load_obj_fragments
-    # (tools/clinic_dataset_analysis/clinical_case_visualizer.py), the loader the rest of the project uses.
+    # Saving: the OBJ files written by the generator must be readable by load_obj
+    # (scripts/3D_clinical_analysis/clinical_case_plotter.py), the loader the rest of the project uses.
     def test_obj_is_compatible_with_existing_loader(self):
         # Two tiny meshes, one triangle each.
         meshes = {
@@ -169,7 +164,7 @@ class SyntheticFractureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "fragments.obj"
             write_multi_object_obj(meshes, path)
-            loaded = load_obj_fragments(path)
+            loaded = load_obj(path)
         # Same fragment ids, same points and same triangles as before.
         self.assertEqual(set(loaded), {"1", "2"})
         for fragment_id in meshes:
@@ -343,7 +338,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
             config = FractureConfig(n_fragments=3)
 
             with mock.patch(
-                "pengwin_reduction.synthetic_fracture.generate_single_case",
+                "pengwin_reduction.case_generation_3d.batch_generator.generate_single_case",
                 side_effect=self._fake_generate_single_case,
             ) as generator:
                 summary = generate_batch(
@@ -367,7 +362,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
             self.assertTrue((output_root / "batch_summary.json").is_file())
 
             with mock.patch(
-                "pengwin_reduction.synthetic_fracture.generate_single_case",
+                "pengwin_reduction.case_generation_3d.batch_generator.generate_single_case",
                 side_effect=self._fake_generate_single_case,
             ) as generator:
                 resumed = generate_batch(
@@ -386,7 +381,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
             # make only this case again and skip the other.
             (output_root / "case_a/LI/reduced-fragments.obj").write_bytes(b"")
             with mock.patch(
-                "pengwin_reduction.synthetic_fracture.generate_single_case",
+                "pengwin_reduction.case_generation_3d.batch_generator.generate_single_case",
                 side_effect=self._fake_generate_single_case,
             ) as generator:
                 repaired = generate_batch(
@@ -403,7 +398,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
             self.assertEqual(repaired["summary"]["skipped"], 1)
 
             with mock.patch(
-                "pengwin_reduction.synthetic_fracture.generate_single_case",
+                "pengwin_reduction.case_generation_3d.batch_generator.generate_single_case",
                 side_effect=self._fake_generate_single_case,
             ) as generator:
                 generate_batch(
@@ -434,7 +429,7 @@ class SyntheticFractureBatchTests(unittest.TestCase):
                 return self._fake_generate_single_case(input_path, *args, **kwargs)
 
             with mock.patch(
-                "pengwin_reduction.synthetic_fracture.generate_single_case",
+                "pengwin_reduction.case_generation_3d.batch_generator.generate_single_case",
                 side_effect=generate_or_fail,
             ) as generator:
                 summary = generate_batch(
@@ -542,7 +537,7 @@ class WholePelvisTests(unittest.TestCase):
             # No overlap in the accepted displacement.
             self.assertEqual(metadata["displacement_attempts"][-1]["overlaps"], [])
             # The fragment OBJ files can be read by the loader the rest of the project uses.
-            loaded = load_obj_fragments(folder / "out" / "peripelvic-fracture-fragments.obj")
+            loaded = load_obj(folder / "out" / "peripelvic-fracture-fragments.obj")
             self.assertEqual(set(loaded), set(ids))
             for bone in ("SA", "LI", "RI"):
                 self.assertTrue((folder / "out" / f"fracture_labels_{bone}.nii.gz").is_file())
