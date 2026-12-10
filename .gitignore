@@ -1,25 +1,11 @@
-# data (not ours to redistribute, and large)
+# generated data and outputs
 data/*
-!data/README.md
-*.zip
-*.obj
-*.nii.gz
-*.npz
-
-# outputs
-results/
-cache/
-*.csv
-*.png
-!docs/*.png
+!data/.gitkeep
 
 # python / editors
 __pycache__/
-*.egg-info/
 .pytest_cache/
-.venv/
-*.pyc
+.ipynb_checkpoints/
 .vscode/
 .idea/
 .DS_Store
-.~lock*
