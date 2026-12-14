@@ -15,6 +15,24 @@ The environment installs `src/pengwin_reduction` in editable mode; the scripts a
 
 Download the PENGWIN 2026 Task 3 data into `data/` (see [`data/README.md`](data/README.md)). The data is not part of this repo.
 
+## Where to start (for reviewers)
+
+| Notebook | What it shows |
+|---|---|
+| `notebooks/05_reduction_order_search.ipynb` | The idea on a tiny example: why the order matters, and how the search finds a collision-free order |
+| `notebooks/06_ucs_on_2d_puzzles.ipynb` | Main 2D result: ICP + UCS with cost = fit + 5 × collision, compared with greedy and brute force (with GIFs) |
+| `notebooks/07_ucs_on_3d_cases.ipynb` | The same method in 3D, step by step on one synthetic 3D fracture |
+| `notebooks/08_ucs_3d_test_cases.ipynb` | 3D results on 30 synthetic test cases: UCS vs. greedy vs. largest first |
+
+Helper notebooks: `00_*` (ICP tutorials, only for reference), `01` (synthetic 3D fractures), `02`–`04` (2D puzzles and 2D ICP), `03_overlap_fix` (fix for overlapping fragments in the generator).
+The results notebooks (06, 07, 08) explain their goal, method, results and limits at the top.
+
+On a Mac with Apple chip, Open3D needs older versions, otherwise the Jupyter kernel crashes:
+
+```bash
+pip install "open3d==0.18.0" "numpy<2" "pandas<3" "nibabel<5.4"
+```
+
 ## Scripts
 
 | Script | What it does | Run |
@@ -104,9 +122,9 @@ summary = generate_batch(
 )
 ```
 
-## Plan
+## Plan and status
 
-1. 2D puzzles to build and debug the pipeline.
-2. Must have: A* plans a collision-free reduction order on simulated PENGWIN cases with known final positions, compared with "largest first", "smallest first", random and greedy.
-3. Should have: ICP + search find the final positions, then the order is planned.
-4. If time allows: the same on clinical cases.
+1. 2D puzzles to build and debug the pipeline. **Done** (notebooks 03, 04, 06).
+2. Must have: A* plans a collision-free reduction order on simulated PENGWIN cases with known final positions, compared with "largest first", "smallest first", random and greedy. **Done** (notebook 05, `scripts/order_benchmark/order_benchmark_runner.py`).
+3. Should have: ICP + search find the final positions, then the order is planned. **Done in 2D** (notebook 06), **first step in 3D** (notebooks 07, 08).
+4. If time allows: the same on clinical cases. **Not done yet.** Our 3D tests (notebooks 07, 08) use synthetic fractures of real pelvis shapes, moved by amounts measured in the clinical cases (`results/pelvis_clinical/`). Next steps: a stronger collision term, so the order is also collision-free in 3D, and then the real clinical cases.
